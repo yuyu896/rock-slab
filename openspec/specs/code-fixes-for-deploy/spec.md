@@ -47,12 +47,12 @@ A backend entrypoint.sh SHALL run database migrations before starting Gunicorn.
 - **WHEN** database migrations fail
 - **THEN** the container SHALL exit with an error code (not silently start with missing schema)
 
-### Requirement: SECURE_SSL_REDIRECT disabled in production env
-The production .env SHALL set SECURE_SSL_REDIRECT=False because Nginx handles HTTP-to-HTTPS redirect.
+### Requirement: SECURE_SSL_REDIRECT enabled in production env
+The production .env SHALL set SECURE_SSL_REDIRECT=True. The public Nginx ingress remains responsible for the primary HTTP-to-HTTPS redirect, and Django provides an additional redirect for requests that reach the application over HTTP.
 
 #### Scenario: Health check over HTTP succeeds
-- **WHEN** a healthcheck sends an HTTP request to localhost:8002/api/health/
-- **THEN** Gunicorn SHALL return 200, not a 301 redirect to HTTPS
+- **WHEN** a healthcheck sends an HTTP request to localhost:8002/api/health/ with `X-Forwarded-Proto: https`
+- **THEN** Django SHALL treat the request as secure and return 200 without a redirect
 
 #### Scenario: External HTTP requests still redirected
 - **WHEN** an external request arrives at http://qhpanpan.top

@@ -45,6 +45,8 @@ proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
 
 公网入口必须覆盖客户端自带的该请求头，且 8080 入口只能由受信任的本机代理访问。Django 生产设置使用 `SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')`。修改后分别检查两层 Nginx 配置，再通过 HTTPS API 确认返回的绝对媒体 URL 以 `https://` 开头；不要只检查页面自身的地址栏。
 
+生产环境同时启用了 Django 的 `SECURE_SSL_REDIRECT`。内层代理透传协议头是避免 HTTPS 请求被 Django 误判为 HTTP 并形成重定向循环的必要条件。直接访问 Gunicorn 的容器健康检查和部署脚本也必须发送 `X-Forwarded-Proto: https`。
+
 ## 上传体积限制（client_max_body_size）
 
 资产导入模板可达数十 MB。三层链路**任一处**的 `client_max_body_size` 过小都会返回 413：

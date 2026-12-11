@@ -132,6 +132,7 @@ while true; do
 
     if HEALTH=$(curl --silent --show-error --connect-timeout 3 \
         --max-time "$HEALTH_REQUEST_TIMEOUT" --output /dev/null \
+        --header "X-Forwarded-Proto: https" \
         --write-out "%{http_code}" http://localhost:8002/api/health/); then
         HEALTH_CURL_STATUS=0
         if [ "$HEALTH" = "200" ]; then

@@ -48,7 +48,7 @@ rock-slab-backend（磐盘后端 Gunicorn，监听 8002，host 网络）
 | 项 | 位置 |
 |----|------|
 | 服务器 SSH | `ssh root@47.97.43.28` |
-| 后端环境变量 | `/root/rock-slab/.env`（SECRET_KEY / DATABASE_URL / REDIS_URL / ALLOWED_HOSTS / PORT=8002 / SECURE_SSL_REDIRECT=False） |
+| 后端环境变量 | `/root/rock-slab/.env`（SECRET_KEY / DATABASE_URL / REDIS_URL / ALLOWED_HOSTS / PORT=8002 / SECURE_SSL_REDIRECT=True） |
 | PostgreSQL 连接 | 见 .env 的 DATABASE_URL（库 rock_slab / 用户 rock_slab_user） |
 
 ## 4. 关键路径

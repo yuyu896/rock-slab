@@ -77,12 +77,19 @@ class TestQtyStrictness:
 @pytest.mark.django_db
 class TestFingerprintAtomicClaim:
     def test_same_file_second_upload_rejected(self, admin_client):
-        # 同内容各造新上传对象（复用同一 SimpleUploadedFile 会因指针耗尽解析失败）
-        first = _upload(admin_client, _purchase_file(10))
+        # 两次上传使用完全相同的 XLSX 字节，避免重新生成工作簿时 ZIP 时间戳变化。
+        file_bytes = _purchase_file(10).read()
+        first_upload = SimpleUploadedFile(
+            'import.xlsx', file_bytes, content_type='application/vnd.ms-excel',
+        )
+        first = _upload(admin_client, first_upload)
         assert first.status_code == status.HTTP_200_OK
         assert first.data['imported'] == 1
 
-        second = _upload(admin_client, _purchase_file(10))
+        second_upload = SimpleUploadedFile(
+            'import.xlsx', file_bytes, content_type='application/vnd.ms-excel',
+        )
+        second = _upload(admin_client, second_upload)
         assert second.status_code == status.HTTP_400_BAD_REQUEST
         assert '已导入过' in second.data['detail']
         # 双倍建单未发生

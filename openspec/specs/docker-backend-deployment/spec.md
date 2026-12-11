@@ -15,7 +15,7 @@ A .env file SHALL exist at /root/rock-slab/.env with all required production val
 
 #### Scenario: Required environment variables present
 - **WHEN** the .env file is checked
-- **THEN** it SHALL contain: SECRET_KEY (strong random value), DJANGO_SETTINGS_MODULE=rock_slab.settings.production, ALLOWED_HOSTS=qhpanpan.top,www.qhpanpan.top, DATABASE_URL, REDIS_URL, PORT=8002, SECURE_SSL_REDIRECT=False
+- **THEN** it SHALL contain: SECRET_KEY (strong random value), DJANGO_SETTINGS_MODULE=rock_slab.settings.production, ALLOWED_HOSTS=qhpanpan.top,www.qhpanpan.top, DATABASE_URL, REDIS_URL, PORT=8002, SECURE_SSL_REDIRECT=True
 
 #### Scenario: Secret key is secure
 - **WHEN** checking SECRET_KEY
@@ -40,7 +40,7 @@ The Docker backend container SHALL start and respond to health checks.
 - **THEN** the container SHALL be in "running" state
 
 #### Scenario: Health check responds
-- **WHEN** accessing http://localhost:8002/api/health/
+- **WHEN** accessing http://localhost:8002/api/health/ with `X-Forwarded-Proto: https`
 - **THEN** a 200 response with `{"status": "ok"}` SHALL be returned
 
 ### Requirement: Static files available to Nginx

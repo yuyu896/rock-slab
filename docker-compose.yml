@@ -14,7 +14,7 @@ services:
       - ./backend/staticfiles:/app/staticfiles
     network_mode: host
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/api/health/')"]
+      test: ["CMD", "python", "-c", "import urllib.request; request = urllib.request.Request('http://localhost:8002/api/health/', headers={'X-Forwarded-Proto': 'https'}); urllib.request.urlopen(request)"]
       interval: 30s
       timeout: 10s
       retries: 3

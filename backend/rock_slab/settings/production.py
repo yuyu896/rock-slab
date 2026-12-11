@@ -18,8 +18,10 @@ CSRF_TRUSTED_ORIGINS = os.environ.get(
     'https://qhpanpan.top,https://www.qhpanpan.top',
 ).split(',')  # noqa: F405
 
-# HTTPS / SSL —— Nginx 已处理 HTTP→HTTPS 重定向，Django 层默认关闭，避免健康检查被 301 卡住
-SECURE_SSL_REDIRECT = os.environ.get('SECURE_SSL_REDIRECT', 'False') == 'True'  # noqa: F405
+# Nginx handles the public redirect. Django also enforces HTTPS as a fallback.
+# Trusted proxies must preserve X-Forwarded-Proto, and local health probes send
+# that header because they connect directly to Gunicorn over HTTP.
+SECURE_SSL_REDIRECT = os.environ.get('SECURE_SSL_REDIRECT', 'True') == 'True'  # noqa: F405
 SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True
 SECURE_HSTS_SECONDS = 31536000
