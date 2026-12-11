@@ -19,6 +19,7 @@ export MOCK_ELAPSED="$TEST_DIR/elapsed"
 export MOCK_PENDING_TIME="$TEST_DIR/pending-time"
 export PRE_DEPLOY_COMMIT="test-deploy-commit"
 export PRE_DEPLOY_BACKUP="/test/deployment-backup.sql.gz"
+export PRE_DEPLOY_IMAGE_TAG="rock-slab-backend:rollback-test"
 export TARGET_COMMIT="test-candidate-commit"
 export DEPLOYED_COMMIT_FILE="$TEST_DIR/deployed-commit"
 
@@ -129,6 +130,7 @@ run_case() {
     done < "$MOCK_CALLS"
     assert_contains "$output" "$PRE_DEPLOY_COMMIT"
     assert_contains "$output" "$PRE_DEPLOY_BACKUP"
+    assert_contains "$output" "docker image tag $PRE_DEPLOY_IMAGE_TAG rock-slab-backend:latest"
 
     if [ "$expected_exit" -eq 0 ]; then
         assert_contains "$output" '部署成功'

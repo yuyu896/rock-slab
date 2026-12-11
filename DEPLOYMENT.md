@@ -73,6 +73,7 @@ cd /root/rock-slab
 # ===== 发布（先审阅 RELEASE_BASELINE.md 与当前候选）=====
 # .deployed_commit 必须对应当前运行的应用代码。缺少或指向无效 commit 时，deploy.sh 会在备份和构建前中止。
 # deploy.sh 会验证即时备份为非空且 gzip 完整，再继续发布。
+# 构建前会将当前运行镜像保留为 rock-slab-backend:rollback-<commit 前 12 位>。
 # 仅在 RELEASE_BASELINE.md 的发布门槛完成后，于维护窗口执行。
 # deploy.sh 会先备份数据库，再拉取 origin/main、构建后端、执行 schema migration 和检查、构建前端并重启服务；没有 dry-run 模式。
 # 旧权限码迁移、岗位基线应用及数据范围调整需单独审阅和批准，不由此脚本执行。

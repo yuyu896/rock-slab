@@ -95,6 +95,10 @@ else
 fi
 TARGET_COMMIT="$(git rev-parse HEAD)"
 echo "      本次部署 commit: $TARGET_COMMIT"
+PRE_DEPLOY_IMAGE_ID="$(docker inspect --format '{{.Image}}' rock-slab-backend)"
+PRE_DEPLOY_IMAGE_TAG="rock-slab-backend:rollback-${PRE_DEPLOY_COMMIT:0:12}"
+docker tag "$PRE_DEPLOY_IMAGE_ID" "$PRE_DEPLOY_IMAGE_TAG"
+echo "      已保留运行镜像: $PRE_DEPLOY_IMAGE_TAG ($PRE_DEPLOY_IMAGE_ID)"
 
 # 3. Install backend dependencies
 echo "[3/9] 安装后端依赖..."
@@ -208,7 +212,7 @@ echo ""
 echo "========== 回滚锚点（如需回滚请参考）=========="
 echo "部署前 commit : $PRE_DEPLOY_COMMIT"
 echo "部署前备份    : $PRE_DEPLOY_BACKUP"
-echo "代码回滚: git reset --hard $PRE_DEPLOY_COMMIT && git checkout $TARGET_COMMIT -- docker-compose.yml && docker compose build backend && (cd frontend && npm run build && cd ..) && docker compose up -d --no-build backend && git checkout $PRE_DEPLOY_COMMIT -- docker-compose.yml && docker exec root-nginx-1 nginx -s reload"
+echo "代码回滚: git reset --hard $PRE_DEPLOY_COMMIT && git checkout $TARGET_COMMIT -- docker-compose.yml && docker image tag $PRE_DEPLOY_IMAGE_TAG rock-slab-backend:latest && (cd frontend && npm install --prefer-offline --no-audit --no-fund && npm run build && cd ..) && docker compose up -d --no-build backend && git checkout $PRE_DEPLOY_COMMIT -- docker-compose.yml && docker exec root-nginx-1 nginx -s reload"
 echo "代码回滚验收并更新锚点: curl --fail --silent --show-error --output /dev/null --header 'X-Forwarded-Proto: https' http://localhost:8002/api/health/ && printf '%s\n' '$PRE_DEPLOY_COMMIT' > .deployed_commit.tmp && chmod 600 .deployed_commit.tmp && mv -f .deployed_commit.tmp .deployed_commit"
 echo "数据回滚: set -o pipefail && docker compose stop backend && gunzip -c $PRE_DEPLOY_BACKUP | docker exec -i root-db-1 psql -U rock_slab_user -d rock_slab && git reset --hard $PRE_DEPLOY_COMMIT && docker compose up -d backend"
 
