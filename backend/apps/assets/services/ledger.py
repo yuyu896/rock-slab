@@ -204,6 +204,12 @@ def _line_plan(transfer, line):
             (from_branch, item, source_col, -qty),
             (from_branch, item, COLUMN_IN_USE, qty),
         ]
+    if action == 'return':
+        branch = to_branch or from_branch
+        return [
+            (branch, item, COLUMN_IN_USE, -qty),
+            (branch, item, COLUMN_STOCK, qty),
+        ]
     if action == 'transfer':
         return [
             (from_branch, item, COLUMN_STOCK, -qty),

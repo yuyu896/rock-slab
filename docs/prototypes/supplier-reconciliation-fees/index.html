@@ -1,0 +1,473 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>供应商对账 · 费用核对原型</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f4f7fc;
+      --surface: #fcfdff;
+      --ink: #172740;
+      --muted: #546680;
+      --line: #dbe4f0;
+      --blue: #165ac6;
+      --blue-soft: #eaf2ff;
+      --amber: #785200;
+      --amber-soft: #fff3d5;
+      --radius: 12px;
+      font-family: "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font-size: 14px; line-height: 1.55; }
+    button, select, textarea { font: inherit; }
+    button, a { -webkit-tap-highlight-color: transparent; }
+    button { cursor: pointer; }
+    button:disabled { cursor: default; }
+    :focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
+    [hidden] { display: none !important; }
+    h1, h2, h3, p, dl, dd { margin: 0; }
+    .topbar { background: var(--surface); border-bottom: 1px solid var(--line); }
+    .shell { width: min(1320px, calc(100% - 96px)); margin-inline: auto; }
+    .topbar .shell { display: flex; min-height: 66px; align-items: center; justify-content: space-between; gap: 16px; }
+    .identity { display: flex; align-items: center; gap: 12px; color: #243b5c; }
+    .mark { position: relative; width: 30px; height: 30px; border-radius: 7px; background: #174d9b; }
+    .mark::before, .mark::after { content: ""; position: absolute; background: #e8f1ff; border-radius: 1px; }
+    .mark::before { inset: 8px 8px 18px; }
+    .mark::after { inset: 15px 8px 8px; transform: skewX(-18deg); }
+    .brand { font-size: 17px; font-weight: 800; letter-spacing: .08em; }
+    .identity-separator { height: 17px; width: 1px; background: var(--line); margin-inline: 2px; }
+    .demo-label { color: var(--muted); font-size: 13px; }
+    .btn { min-height: 40px; padding: 8px 15px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: var(--surface); font-weight: 650; }
+    .btn:hover:not(:disabled) { background: var(--blue-soft); border-color: #c4d8f8; }
+    .btn-primary { color: #f8fbff; background: var(--blue); border-color: var(--blue); }
+    .btn-primary:hover:not(:disabled) { background: #0d4aa8; border-color: #0d4aa8; }
+    .btn:disabled { color: #52647c; background: #e5ebf3; border-color: #e5ebf3; }
+    .small-btn { min-height: 36px; padding-block: 5px; }
+    main { padding-block: 32px 44px; }
+    .context { display: grid; grid-template-columns: 1.65fr repeat(3, 1fr); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+    .context > div { padding: 17px 22px; border-inline-end: 1px solid var(--line); min-width: 0; }
+    .context > div:last-child { border-inline-end: 0; }
+    dt { color: var(--muted); font-size: 12px; font-weight: 600; }
+    .context dd { margin-top: 3px; font-size: 16px; font-weight: 730; }
+    .mono, .amount { font-variant-numeric: tabular-nums; }
+    .workflow { display: flex; gap: 30px; border-bottom: 1px solid var(--line); margin-block: 19px 24px; }
+    .workflow button { background: transparent; padding: 10px 2px 13px; border: 0; border-bottom: 3px solid transparent; color: var(--muted); font-weight: 700; min-height: 48px; white-space: nowrap; }
+    .workflow button[aria-current="page"] { color: #0d4eaf; border-bottom-color: var(--blue); }
+    .workflow button:hover { color: var(--blue); }
+    .page-heading { display: flex; justify-content: space-between; align-items: flex-end; gap: 14px; margin-bottom: 20px; }
+    h1 { font-size: clamp(27px, 3.2vw, 36px); font-weight: 790; line-height: 1.18; letter-spacing: -.035em; }
+    h2 { font-size: 18px; line-height: 1.35; letter-spacing: -.025em; }
+    h3 { font-size: 15px; }
+    .sub { color: var(--muted); margin-top: 8px; }
+    .surface { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); min-width: 0; }
+    .review-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(325px, 370px); gap: 18px; align-items: start; }
+    .panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 17px 20px; }
+    .panel-heading small { font-size: 12px; color: var(--muted); }
+    .filters { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 20px 15px; }
+    .filter { min-height: 37px; border: 1px solid transparent; border-radius: 7px; padding: 6px 12px; background: #f1f5fb; color: #445975; font-weight: 620; }
+    .filter[aria-pressed="true"] { background: var(--blue-soft); color: #0b4da9; border-color: #c7dbfa; }
+    .filter strong { font-size: 12px; font-weight: 740; margin-inline-start: 3px; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; text-align: left; }
+    th { background: #eff4fa; padding: 11px 13px; color: #405572; font-size: 12px; font-weight: 700; white-space: nowrap; }
+    td { padding: 13px; border-bottom: 1px solid #e4ebf5; vertical-align: middle; white-space: nowrap; }
+    td:first-child, th:first-child { padding-inline-start: 20px; }
+    td:last-child, th:last-child { padding-inline-end: 20px; }
+    .right { text-align: right; }
+    .table-type { font-weight: 720; }
+    .row-source { color: var(--muted); font-size: 12px; }
+    .current-row td { background: #f0f6ff; }
+    .current-row td:first-child { box-shadow: inset 3px 0 #276bd0; }
+    .badge { display: inline-flex; align-items: center; width: max-content; gap: 6px; padding: 3px 8px; border-radius: 5px; background: #eaf1fb; color: #2a538a; font-size: 12px; font-weight: 700; }
+    .badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+    .pending { color: var(--amber); background: var(--amber-soft); }
+    .excluded { color: #53647b; background: #edf0f5; }
+    .row-btn { padding: 5px 8px; min-height: 36px; color: #1453ac; border-radius: 6px; border: 0; background: transparent; font-weight: 750; }
+    .row-btn:hover { background: #e0edff; }
+    .table-note { color: var(--muted); padding: 13px 20px; font-size: 12px; }
+    .detail-card { padding: 19px 20px; }
+    .detail-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 14px; }
+    .detail-value { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+    .detail-value strong { font-size: 25px; letter-spacing: -.045em; }
+    .detail-source { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); padding-block: 7px 14px; font-size: 12px; border-bottom: 1px solid var(--line); }
+    .detail-context { padding-block: 10px; color: #415674; font-size: 13px; }
+    label { display: block; font-size: 13px; font-weight: 720; margin: 9px 0 5px; }
+    select, textarea { display: block; width: 100%; min-height: 41px; padding: 8px 10px; color: var(--ink); background: #f9fbfe; border: 1px solid #cbd8ea; border-radius: 7px; }
+    textarea { min-height: 56px; resize: vertical; }
+    .detail-actions, .actions { display: flex; gap: 9px; justify-content: flex-end; align-items: center; flex-wrap: wrap; }
+    .detail-actions { margin-top: 14px; }
+    .note { background: #f3f7fd; color: #365371; border: 1px solid #dce8f7; border-radius: 8px; padding: 11px 14px; }
+    .note-warning { background: #fff8e9; border-color: #efdfb7; color: #6a4b0d; }
+    .recon-total { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-top: 17px; padding: 13px 20px; border: 1px solid #caddf8; border-radius: var(--radius); background: #eef5ff; }
+    .recon-total .amount { font-size: 25px; font-weight: 790; letter-spacing: -.04em; }
+    .total-primary { display: flex; align-items: baseline; gap: 13px; flex-wrap: wrap; }
+    .total-secondary { color: #466083; font-size: 13px; margin-top: 1px; }
+    .preview-file { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 15px 20px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); margin-bottom: 14px; }
+    .preview-file strong { display: block; }
+    .preview-file small { color: var(--muted); }
+    .preview-note { margin-top: 13px; }
+    .preview-actions { margin-top: 17px; }
+    .metric-strip { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    .metric-strip > div { padding: 18px; border-inline-end: 1px solid var(--line); }
+    .metric-strip > div:last-child { border: 0; }
+    .metric-strip dd { font-weight: 790; font-size: clamp(17px, 2vw, 25px); letter-spacing: -.04em; margin-top: 4px; }
+    .metric-strip .emphasis { background: var(--blue-soft); color: #153f7d; }
+    .metric-strip .emphasis dt { color: #274d80; }
+    .settle-summary { margin-top: 16px; }
+    .settle-note { margin-block: 16px; }
+    .settle-note strong { margin-inline-end: 6px; }
+    .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); padding: 11px 18px; border-radius: 9px; background: #183458; color: #f6f9ff; max-width: calc(100% - 30px); box-shadow: 0 6px 20px #18345826; z-index: 3; }
+    dialog { border: 1px solid var(--line); border-radius: var(--radius); width: min(460px, calc(100% - 32px)); color: var(--ink); padding: 22px; background: var(--surface); }
+    dialog::backdrop { background: #122a4f65; }
+    dialog p { color: var(--muted); margin-top: 10px; }
+    dialog .actions { margin-top: 20px; }
+    @media (max-width: 1020px) {
+      .shell { width: calc(100% - 44px); }
+      .review-layout { grid-template-columns: minmax(0, 1fr); }
+    }
+    @media (max-width: 620px) {
+      .shell { width: calc(100% - 28px); }
+      main { padding-block: 20px 32px; }
+      .topbar .shell { min-height: 57px; }
+      .identity { gap: 7px; }
+      .demo-label { display: none; }
+      .context { grid-template-columns: 1fr 1fr; }
+      .context > div { padding: 10px 12px; }
+      .context > div:nth-child(2) { border-inline-end: 0; }
+      .context > div:nth-child(-n+2) { border-bottom: 1px solid var(--line); }
+      .workflow { gap: 18px; margin-block: 13px 18px; }
+      .page-heading { align-items: flex-start; flex-direction: column; }
+      .recon-total { flex-wrap: wrap; }
+      .metric-strip { grid-template-columns: 1fr 1fr; }
+      .metric-strip > div { border-bottom: 1px solid var(--line); }
+      .metric-strip .emphasis { grid-column: 1 / -1; }
+      .btn, .filter { min-height: 44px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="shell">
+      <div class="identity"><span class="mark" aria-hidden="true"></span><span class="brand">磐盘</span><span class="identity-separator" aria-hidden="true"></span><strong>供应商对账</strong></div>
+      <div class="actions"><span class="demo-label">交互原型 · 示例数据</span><button id="reset" class="btn small-btn" type="button">重置示例</button></div>
+    </div>
+  </header>
+  <main class="shell">
+    <dl class="context" aria-label="对账任务">
+      <div><dt>供应商</dt><dd>华东设备租赁</dd></div>
+      <div><dt>对账月份</dt><dd class="mono">2026-11</dd></div>
+      <div><dt>结算账期</dt><dd class="mono">2026-10</dd></div>
+      <div><dt>账单版本</dt><dd id="version" class="mono">v2 · 草稿</dd></div>
+    </dl>
+
+    <nav class="workflow" aria-label="对账流程">
+      <button type="button" data-page="preview">导入预览</button>
+      <button type="button" data-page="review" aria-current="page">费用核对</button>
+      <button type="button" data-page="settlement">待付与归档</button>
+    </nav>
+
+    <section id="preview" aria-labelledby="preview-title" hidden>
+      <div class="page-heading"><div><h1 id="preview-title">导入预览</h1><p class="sub">查看账单原行、费用类型和本次导入的目标任务。</p></div></div>
+      <div class="preview-file"><div><strong>华东设备租赁 · 10 月结算.xlsx</strong><small>原型示例工作簿 · 5 条明细</small></div><span class="badge" id="import-status">替换账单</span></div>
+      <div class="surface">
+        <div class="panel-heading"><h2>账单原行</h2><small>2 条设备租金 · 3 条费用</small></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Excel 原行</th><th>行类型</th><th>归属</th><th>序列号或依据</th><th class="right">账单金额</th></tr></thead>
+            <tbody id="preview-rows"></tbody>
+          </table>
+        </div>
+        <p class="table-note">账单申报净额 <strong class="amount" id="supplier-total"></strong>。费用确认后更新本期应付。</p>
+      </div>
+      <p class="note preview-note" id="import-target"></p>
+      <div class="actions preview-actions"><button id="apply-import" class="btn btn-primary" type="button">确认替换并进入核对</button></div>
+    </section>
+
+    <section id="review" aria-labelledby="review-title" hidden>
+      <div class="page-heading"><div><h1 id="review-title">费用核对</h1><p class="sub">按 Excel 原行核对费用归属、金额和结算方向。</p></div><span class="badge pending" id="review-status"></span></div>
+      <div class="review-layout">
+        <div class="surface">
+          <div class="panel-heading"><h2>费用明细</h2><small>工作表「结算明细」</small></div>
+          <div id="filters" class="filters" aria-label="按核对状态筛选"></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>费用与原行</th><th>归属</th><th>结算方向</th><th class="right">金额</th><th>核对状态</th><th><span aria-label="操作">操作</span></th></tr></thead>
+              <tbody id="review-rows"></tbody>
+            </table>
+          </div>
+          <p class="table-note">工作簿中的每笔费用保留自己的原行。</p>
+        </div>
+        <aside class="surface detail-card" id="fee-detail" aria-labelledby="detail-title">
+          <div class="detail-heading"><h2 id="detail-title">费用详情</h2><span id="detail-status" class="badge"></span></div>
+          <div class="detail-value"><h3 id="detail-name"></h3><strong class="amount" id="detail-amount"></strong></div>
+          <div class="detail-source"><span id="detail-row"></span><span id="detail-branch"></span></div>
+          <p class="detail-context" id="detail-remark"></p>
+          <form id="review-form">
+            <label for="direction">结算方向</label>
+            <select id="direction"><option value="add">应付增加</option><option value="deduct">本期扣减</option><option value="separate">另行结算</option></select>
+            <label for="basis">核对依据</label>
+            <textarea id="basis" rows="2" placeholder="填写核对依据或单据编号"></textarea>
+            <div class="detail-actions"><button id="exclude" class="btn" type="submit" value="excluded">排除本项</button><button id="confirm" class="btn btn-primary" type="submit" value="confirmed">确认费用</button></div>
+          </form>
+          <p id="saved-basis" class="note" hidden></p>
+        </aside>
+      </div>
+      <div class="recon-total">
+        <div><div class="total-primary"><strong>本期已确认应付</strong><span class="amount" id="review-total"></span></div><p class="total-secondary" id="review-breakdown"></p></div>
+        <button class="btn btn-primary" type="button" data-page="settlement">查看待付与归档</button>
+      </div>
+    </section>
+
+    <section id="settlement" aria-labelledby="settlement-title" hidden>
+      <div class="page-heading"><div><h1 id="settlement-title">待付与归档</h1><p class="sub" id="settlement-sub"></p></div><button id="export" class="btn" type="button">导出示例 CSV</button></div>
+      <dl class="surface metric-strip" aria-label="本期金额">
+        <div><dt>已确认租金</dt><dd class="amount" id="rent-total"></dd></div>
+        <div><dt>已确认费用加项</dt><dd class="amount" id="added-total"></dd></div>
+        <div><dt>已确认费用扣项</dt><dd class="amount" id="deducted-total"></dd></div>
+        <div><dt>待确认费用净影响</dt><dd class="amount" id="pending-total"></dd></div>
+        <div class="emphasis"><dt>本期已确认应付</dt><dd class="amount" id="settlement-total"></dd></div>
+      </dl>
+      <div class="surface settle-summary">
+        <div class="panel-heading"><h2>结算明细</h2><small>账单金额与本期计入金额</small></div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>项目</th><th>归属</th><th>原行</th><th class="right">账单金额</th><th class="right">本期计入</th><th>状态</th></tr></thead>
+          <tbody id="settlement-rows"></tbody>
+        </table></div>
+      </div>
+      <p class="note settle-note" id="archive-note"></p>
+      <div class="actions"><button class="btn" type="button" data-page="review">返回费用核对</button><button id="archive" class="btn btn-primary" type="button" disabled>归档本期账单</button></div>
+    </section>
+  </main>
+
+  <dialog id="archive-dialog" aria-labelledby="archive-title">
+    <h2 id="archive-title">确认归档</h2>
+    <p id="archive-detail"></p>
+    <form method="dialog" class="actions"><button class="btn" value="cancel">取消</button><button class="btn btn-primary" value="archive">确认归档</button></form>
+  </dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script>
+    const byId = (id) => document.getElementById(id);
+    const pages = ['preview', 'review', 'settlement'];
+    const states = { pending: '待确认', confirmed: '已确认', excluded: '已排除' };
+    const directions = { add: '应付增加', deduct: '本期扣减', separate: '另行结算' };
+    const workbook = [
+      { row: 2, title: '设备租金', branch: '上海分公司', reference: 'SH-RNT-001', amount: 8000 },
+      { row: 3, title: '设备租金', branch: '上海分公司', reference: 'SH-RNT-002', amount: 2000 }
+    ];
+    const initialFees = [
+      { row: 8, title: '交通运费', branch: '上海分公司', reference: '账单备注 · 10 月设备运输', amount: 200, direction: 'add', state: 'confirmed', basis: '已核对运输费用单 YF-1026。' },
+      { row: 9, title: '赔偿费', branch: '集团费用', reference: '账单备注 · 供应商承担的赔偿抵扣', amount: 300, direction: 'deduct', state: 'confirmed', basis: '已核对本期抵扣确认单 PC-1026。' },
+      { row: 10, title: '违约金', branch: '上海分公司', reference: '账单备注 · 提前解约费用', amount: 500, direction: 'add', state: 'pending', basis: '' }
+    ];
+    const formatter = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' });
+    const money = (amount) => formatter.format(amount).replace('CN¥', '¥');
+    const signed = (amount) => amount === 0 ? money(0) : `${amount < 0 ? '−' : '+'}${money(Math.abs(amount))}`;
+    const billDirection = (fee) => fee.direction === 'deduct' ? -fee.amount : fee.amount;
+    const counted = (fee) => fee.state === 'confirmed' && fee.direction !== 'separate' ? billDirection(fee) : 0;
+    const rent = workbook.reduce((total, row) => total + row.amount, 0);
+    let fees = initialFees.map((fee) => ({ ...fee }));
+    let version = 2;
+    let archived = false;
+    let currentFilter = 'all';
+    let currentRow = 10;
+    let toastTimer;
+
+    function totals() {
+      const added = fees.filter((fee) => fee.direction === 'add').reduce((total, fee) => total + counted(fee), 0);
+      const deducted = fees.filter((fee) => fee.direction === 'deduct').reduce((total, fee) => total + counted(fee), 0);
+      const pendingFees = fees.filter((fee) => fee.state === 'pending');
+      const pendingNet = pendingFees.reduce((total, fee) => total + (fee.direction === 'separate' ? 0 : billDirection(fee)), 0);
+      return { added, deducted, pendingFees, pendingNet, payable: rent + added + deducted };
+    }
+
+    function badge(state) {
+      return `<span class="badge ${state}">${states[state]}</span>`;
+    }
+
+    function notify(message) {
+      byId('toast').textContent = message;
+      byId('toast').hidden = false;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { byId('toast').hidden = true; }, 2600);
+    }
+
+    function showPage(page) {
+      const visible = pages.includes(page) ? page : 'review';
+      pages.forEach((name) => { byId(name).hidden = name !== visible; });
+      document.querySelectorAll('.workflow button').forEach((button) => {
+        if (button.dataset.page === visible) button.setAttribute('aria-current', 'page');
+        else button.removeAttribute('aria-current');
+      });
+      if (location.hash !== `#${visible}`) history.replaceState(null, '', `#${visible}`);
+    }
+
+    function renderPreview() {
+      const matched = [...workbook, ...initialFees];
+      byId('preview-rows').innerHTML = matched.map((line) => {
+        const amount = line.direction ? signed(billDirection(line)) : money(line.amount);
+        return `<tr><td>第 ${line.row} 行</td><td class="table-type">${line.title}</td><td>${line.branch}</td><td>${line.reference}</td><td class="amount right">${amount}</td></tr>`;
+      }).join('');
+      byId('supplier-total').textContent = money(rent + initialFees.reduce((total, fee) => total + billDirection(fee), 0));
+      byId('import-status').textContent = archived ? '已归档' : '替换账单';
+      byId('import-target').textContent = archived
+        ? `华东设备租赁 · 2026-10 结算账期 · v${version} 已归档。`
+        : `目标任务为华东设备租赁 · 2026-10 结算账期。确认后将由 v${version} 更新至 v${version + 1}。示例中的费用原行相同，已有核对结果可沿用。`;
+      byId('apply-import').disabled = archived;
+    }
+
+    function renderDetail() {
+      const fee = fees.find((row) => row.row === currentRow);
+      byId('fee-detail').hidden = !fee;
+      if (!fee) return;
+      const reviewable = fee.state === 'pending' && !archived;
+      byId('detail-status').className = `badge ${fee.state}`;
+      byId('detail-status').textContent = states[fee.state];
+      byId('detail-name').textContent = fee.title;
+      byId('detail-amount').textContent = signed(billDirection(fee));
+      byId('detail-row').textContent = `结算明细 · 第 ${fee.row} 行`;
+      byId('detail-branch').textContent = fee.branch;
+      byId('detail-remark').textContent = fee.reference;
+      byId('direction').value = fee.direction;
+      byId('basis').value = fee.basis;
+      byId('basis').setCustomValidity('');
+      byId('review-form').hidden = !reviewable;
+      byId('saved-basis').hidden = reviewable;
+      byId('saved-basis').textContent = fee.basis;
+    }
+
+    function renderReview(summary) {
+      const visible = fees.filter((fee) => currentFilter === 'all' || fee.state === currentFilter);
+      if (!visible.some((fee) => fee.row === currentRow)) currentRow = visible[0]?.row;
+      byId('filters').innerHTML = Object.entries({ all: '全部', ...states }).map(([key, label]) => {
+        const count = key === 'all' ? fees.length : fees.filter((fee) => fee.state === key).length;
+        return `<button class="filter" type="button" aria-pressed="${key === currentFilter}" data-filter="${key}">${label} <strong>${count}</strong></button>`;
+      }).join('');
+      byId('review-rows').innerHTML = visible.length ? visible.map((fee) => {
+        return `<tr class="${currentRow === fee.row ? 'current-row' : ''}"><td><div class="table-type">${fee.title}</div><div class="row-source">Excel 第 ${fee.row} 行</div></td><td>${fee.branch}</td><td>${directions[fee.direction]}</td><td class="amount right">${signed(billDirection(fee))}</td><td>${badge(fee.state)}</td><td><button type="button" class="row-btn" data-row="${fee.row}" aria-label="${fee.state === 'pending' ? '核对' : '查看'}${fee.title}">${fee.state === 'pending' ? '核对' : '查看'}</button></td></tr>`;
+      }).join('') : '<tr><td colspan="6">此状态下暂无费用。</td></tr>';
+      const pending = summary.pendingFees.length;
+      byId('review-status').className = `badge ${pending ? 'pending' : 'confirmed'}`;
+      byId('review-status').textContent = pending ? `${pending} 笔费用待确认` : '费用已核对';
+      byId('review-total').textContent = money(summary.payable);
+      byId('review-breakdown').textContent = `租金 ${money(rent)} · 加项 ${money(summary.added)} · 扣项 ${money(-summary.deducted)}`;
+      renderDetail();
+    }
+
+    function renderSettlement(summary) {
+      byId('settlement-sub').textContent = `2026-10 结算账期 · v${version} · 示例中的设备租金均已匹配`;
+      byId('rent-total').textContent = money(rent);
+      byId('added-total').textContent = signed(summary.added);
+      byId('deducted-total').textContent = signed(summary.deducted);
+      byId('pending-total').textContent = signed(summary.pendingNet);
+      byId('settlement-total').textContent = money(summary.payable);
+      const rentRows = workbook.map((line) => `<tr><td class="table-type">${line.title}</td><td>${line.branch}</td><td>第 ${line.row} 行</td><td class="amount right">${money(line.amount)}</td><td class="amount right">${money(line.amount)}</td><td><span class="badge">已匹配</span></td></tr>`);
+      const feeRows = fees.map((fee) => `<tr><td class="table-type">${fee.title}${fee.direction === 'separate' ? ' · 另行结算' : ''}</td><td>${fee.branch}</td><td>第 ${fee.row} 行</td><td class="amount right">${signed(billDirection(initialFees.find((line) => line.row === fee.row)))}</td><td class="amount right">${signed(counted(fee))}</td><td>${badge(fee.state)}</td></tr>`);
+      byId('settlement-rows').innerHTML = [...rentRows, ...feeRows].join('');
+      const pending = summary.pendingFees.length;
+      byId('archive').disabled = archived || pending > 0;
+      byId('archive').textContent = archived ? '已归档' : '归档本期账单';
+      byId('archive-note').className = `note settle-note ${pending ? 'note-warning' : ''}`;
+      byId('archive-note').textContent = archived
+        ? `v${version} 已归档，本期应付 ${money(summary.payable)}。`
+        : pending ? `还有 ${pending} 笔费用待确认，完成核对后可以归档。` : '设备租金已匹配，费用已处理，可以归档本期账单。';
+    }
+
+    function render() {
+      const summary = totals();
+      byId('version').textContent = `v${version} · ${archived ? '已归档' : '草稿'}`;
+      renderPreview();
+      renderReview(summary);
+      renderSettlement(summary);
+    }
+
+    function downloadSettlement() {
+      const summary = totals();
+      const rows = [
+        ['供应商', '华东设备租赁', '对账月份', '2026-11', '结算账期', '2026-10', '版本', `v${version}`],
+        ['类型', '归属', 'Excel 原行', '账单金额', '本期计入', '状态'],
+        ...workbook.map((line) => [line.title, line.branch, line.row, line.amount, line.amount, '已匹配']),
+        ...fees.map((fee) => [fee.title, fee.branch, fee.row, billDirection(initialFees.find((line) => line.row === fee.row)), counted(fee), `${states[fee.state]} / ${directions[fee.direction]}`]),
+        ['本期已确认应付', '', '', '', summary.payable.toFixed(2), archived ? '已归档' : '草稿']
+      ];
+      const csv = rows.map((row) => row.map((cell) => `"${String(cell).replaceAll('"', '""')}"`).join(',')).join('\r\n');
+      const url = URL.createObjectURL(new Blob(['\ufeff', csv], { type: 'text/csv;charset=utf-8' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `华东设备租赁-结算2026-10-v${version}-示例.csv`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    document.querySelectorAll('[data-page]').forEach((button) => {
+      button.addEventListener('click', () => showPage(button.dataset.page));
+    });
+    byId('filters').addEventListener('click', (event) => {
+      const button = event.target.closest('[data-filter]');
+      if (!button) return;
+      currentFilter = button.dataset.filter;
+      renderReview(totals());
+      byId('filters').querySelector('[aria-pressed="true"]').focus();
+    });
+    byId('review-rows').addEventListener('click', (event) => {
+      const button = event.target.closest('[data-row]');
+      if (!button) return;
+      currentRow = Number(button.dataset.row);
+      renderReview(totals());
+      if (byId('review-form').hidden) byId('detail-title').setAttribute('tabindex', '-1');
+      (byId('review-form').hidden ? byId('detail-title') : byId('direction')).focus();
+    });
+    byId('basis').addEventListener('input', () => byId('basis').setCustomValidity(''));
+    byId('review-form').addEventListener('submit', (event) => {
+      event.preventDefault();
+      const fee = fees.find((row) => row.row === currentRow);
+      if (archived || !fee || fee.state !== 'pending') return;
+      const basis = byId('basis').value.trim();
+      if (!basis) {
+        byId('basis').setCustomValidity('请填写核对依据。');
+        byId('basis').reportValidity();
+        return;
+      }
+      fee.direction = byId('direction').value;
+      fee.basis = basis;
+      fee.state = event.submitter.value;
+      render();
+      notify(`${fee.title}${states[fee.state]}`);
+    });
+    byId('apply-import').addEventListener('click', () => {
+      if (archived) return;
+      version += 1;
+      render();
+      showPage('review');
+      notify(`示例账单已替换为 v${version}`);
+    });
+    byId('archive').addEventListener('click', () => {
+      if (archived || totals().pendingFees.length) return;
+      byId('archive-detail').textContent = `华东设备租赁 · 对账月份 2026-11 · 结算账期 2026-10 · v${version} · 本期应付 ${money(totals().payable)}。`;
+      byId('archive-dialog').returnValue = '';
+      byId('archive-dialog').showModal();
+    });
+    byId('archive-dialog').addEventListener('close', () => {
+      if (byId('archive-dialog').returnValue !== 'archive') return;
+      archived = true;
+      render();
+      notify(`本期 v${version} 已归档`);
+    });
+    byId('export').addEventListener('click', downloadSettlement);
+    byId('reset').addEventListener('click', () => {
+      fees = initialFees.map((fee) => ({ ...fee }));
+      version = 2;
+      archived = false;
+      currentFilter = 'all';
+      currentRow = 10;
+      render();
+      showPage('review');
+      notify('已恢复原始示例');
+    });
+    window.addEventListener('hashchange', () => showPage(location.hash.slice(1)));
+    render();
+    showPage(location.hash.slice(1));
+  </script>
+</body>
+</html>

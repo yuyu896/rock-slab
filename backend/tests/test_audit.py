@@ -1,7 +1,11 @@
 """
 Tests for AuditLog: ViewSet access, custom actions, filters, and decorator.
 """
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
+
 import pytest
+from django.utils import timezone
 from rest_framework import status
 
 from apps.audit.models import AuditLog
@@ -201,7 +205,7 @@ class TestAuditLogScope:
             调拨日期='2026-02-02',
             调入分公司=branch.name,
             to_branch=branch,
-            action_type=Transfer.ACTION_RETURN,
+            action_type='return',  # 历史数据保留已退役的归还单类型。
             审批状态='已通过',
         )
         log = AuditLog.objects.create(
@@ -396,9 +400,67 @@ class TestAuditLogCreation:
         )
         resp = authenticated_client.get(_detail_url(log.id))
         assert resp.status_code == status.HTTP_200_OK
-        assert 'before_data' in resp.data
-        assert 'after_data' in resp.data
+        assert 'snapshot' in resp.data
+        assert resp.data['snapshot']['state'] == 'unavailable'
+        assert 'before_data' not in resp.data
+        assert 'after_data' not in resp.data
+        assert 'user_phone' not in resp.data
+        assert 'error_message' not in resp.data
         assert 'ip_address' in resp.data
+
+
+@pytest.mark.django_db
+class TestAuditLogListPagination:
+    def test_default_ordering_is_stable_across_pages(self, api_client, admin_user):
+        api_client.force_authenticate(user=admin_user)
+        instant = datetime(2026, 12, 7, 1, 30, tzinfo=UTC)
+        ids = [UUID(int=number) for number in (2, 4, 1, 3)]
+        for log_id in ids:
+            AuditLog.objects.create(id=log_id, action='update', resource_type='Transfer')
+        AuditLog.objects.filter(pk__in=ids).update(created_at=instant)
+        older = AuditLog.objects.create(id=UUID(int=5), action='create', resource_type='Transfer')
+        AuditLog.objects.filter(pk=older.pk).update(created_at=instant - timedelta(days=1))
+
+        first = api_client.get(AUDIT_LIST_URL, {'page': 1, 'pageSize': 2})
+        second = api_client.get(AUDIT_LIST_URL, {'page': 2, 'pageSize': 2})
+        ascending = api_client.get(AUDIT_LIST_URL, {'ordering': 'created_at', 'pageSize': 1})
+
+        assert first.status_code == second.status_code == ascending.status_code == status.HTTP_200_OK
+        assert first.json()['count'] == second.json()['count'] == 5
+        assert [row['id'] for row in first.json()['results']] == [str(UUID(int=4)), str(UUID(int=3))]
+        assert [row['id'] for row in second.json()['results']] == [str(UUID(int=2)), str(UUID(int=1))]
+        assert [row['id'] for row in ascending.json()['results']] == [str(older.id)]
+
+    def test_only_out_of_range_list_page_has_recovery_code(self, api_client, admin_user):
+        api_client.force_authenticate(user=admin_user)
+        AuditLog.objects.create(action='create', resource_type='Transfer')
+        AuditLog.objects.create(action='delete', resource_type='Transfer')
+
+        last = api_client.get(AUDIT_LIST_URL, {'page': 'last', 'pageSize': 1})
+        assert last.status_code == status.HTTP_200_OK
+        assert set(last.json()) == {'count', 'next', 'previous', 'results'}
+        assert last.json()['count'] == 2
+        assert len(last.json()['results']) == 1
+        assert last.json()['next'] is None
+        assert last.json()['previous'] is not None
+
+        matching = {'action': 'create', 'pageSize': 1}
+        out_of_range = api_client.get(AUDIT_LIST_URL, {**matching, 'page': 2})
+        assert out_of_range.status_code == status.HTTP_404_NOT_FOUND
+        assert out_of_range.json()['code'] == 'page_out_of_range'
+        assert out_of_range.json()['detail']
+
+        empty = api_client.get(AUDIT_LIST_URL, {'action': 'update', 'page': 1})
+        assert empty.status_code == status.HTTP_200_OK
+        assert empty.json() == {'count': 0, 'next': None, 'previous': None, 'results': []}
+
+        for page_number in ('0', '-2', '1.5', 'invalid'):
+            bad_page = api_client.get(AUDIT_LIST_URL, {'page': page_number})
+            assert bad_page.status_code == status.HTTP_404_NOT_FOUND
+            assert set(bad_page.json()) == {'detail'}
+        missing_detail = api_client.get(_detail_url(UUID(int=99)), {'page': 2})
+        assert missing_detail.status_code == status.HTTP_404_NOT_FOUND
+        assert set(missing_detail.json()) == {'detail'}
 
 
 # ---------------------------------------------------------------------------
@@ -453,6 +515,93 @@ class TestAuditLogFilters:
         results = resp.data.get('results', resp.data)
         assert len(results) >= 1
         assert any('Laptop' in r.get('resource_name', '') for r in results)
+
+
+@pytest.mark.django_db
+class TestAuditLogTimezone:
+    @staticmethod
+    def _create_log(user, name, created_at, *, is_success=True):
+        log = AuditLog.objects.create(
+            user=user, user_name=user.name, action='update',
+            resource_type='Transfer', resource_name=name, is_success=is_success,
+        )
+        AuditLog.objects.filter(pk=log.pk).update(created_at=created_at)
+        return log
+
+    @pytest.mark.parametrize('active_timezone', ['Asia/Shanghai', 'UTC', 'America/New_York'])
+    def test_read_endpoints_return_the_original_timestamp(self, api_client, admin_user, active_timezone):
+        instant = datetime(2026, 12, 7, 1, 30, 0, 123456, tzinfo=UTC)
+        log = self._create_log(admin_user, '更新采购记录', instant)
+        api_client.force_authenticate(user=admin_user)
+
+        with timezone.override(active_timezone):
+            listing = api_client.get(AUDIT_LIST_URL)
+            detail = api_client.get(_detail_url(log.id))
+            mine = api_client.get('/api/audit/my_logs/')
+            activity = api_client.get('/api/audit/user_activity/')
+
+        for response in (listing, detail, mine, activity):
+            assert response.status_code == status.HTTP_200_OK
+        log_rows = (listing.json()['results'][0], detail.json(), mine.json()[0])
+        for row in log_rows:
+            assert row['id'] == str(log.id)
+        activity_row = activity.json()[0]
+        assert activity_row['userId'] == str(admin_user.id)
+        for timestamp in [row['createdAt'] for row in log_rows] + [activity_row['lastAction']]:
+            assert timestamp.endswith('Z')
+            assert datetime.fromisoformat(timestamp) == instant
+
+    def test_non_admin_cannot_read_audit_timestamps(self, staff_client, staff_user):
+        log = self._create_log(staff_user, '本人日志', datetime(2026, 12, 7, 1, 30, tzinfo=UTC))
+
+        for url in (AUDIT_LIST_URL, _detail_url(log.id), '/api/audit/my_logs/', '/api/audit/user_activity/'):
+            response = staff_client.get(url)
+            assert response.status_code == status.HTTP_403_FORBIDDEN
+            assert set(response.json()) == {'detail'}
+
+    @pytest.mark.parametrize('active_timezone', ['Asia/Shanghai', 'UTC', 'America/New_York'])
+    def test_date_filters_apply_shanghai_midnight_boundaries(self, api_client, admin_user, active_timezone):
+        cases = [
+            ('preceding', datetime(2026, 12, 6, 15, 59, 59, tzinfo=UTC)),
+            ('first', datetime(2026, 12, 6, 16, tzinfo=UTC)),
+            ('last', datetime(2026, 12, 7, 15, 59, 59, 999999, tzinfo=UTC)),
+            ('next', datetime(2026, 12, 7, 16, tzinfo=UTC)),
+        ]
+        for name, instant in cases:
+            self._create_log(admin_user, name, instant, is_success=name != 'last')
+        api_client.force_authenticate(user=admin_user)
+
+        scenarios = [
+            ({}, {'preceding', 'first', 'last', 'next'}),
+            ({'start_date': '2026-12-07'}, {'first', 'last', 'next'}),
+            ({'end_date': '2026-12-07'}, {'preceding', 'first', 'last'}),
+            ({'start_date': '2026-12-07', 'end_date': '2026-12-07'}, {'first', 'last'}),
+            ({'start_date': '2026-12-06', 'end_date': '2026-12-07'}, {'preceding', 'first', 'last'}),
+            ({'start_date': '2026-12-07', 'is_success': 'false'}, {'last'}),
+            ({'start_date': '2026-12-08', 'end_date': '2026-12-07'}, set()),
+        ]
+        with timezone.override(active_timezone):
+            for dates, expected in scenarios:
+                response = api_client.get(AUDIT_LIST_URL, dates)
+                assert response.status_code == status.HTTP_200_OK
+                assert {log['resourceName'] for log in response.json()['results']} == expected
+
+    @pytest.mark.parametrize('parameter', ['start_date', 'end_date'])
+    def test_date_filter_keeps_drf_validation(self, api_client, admin_user, parameter):
+        api_client.force_authenticate(user=admin_user)
+        response = api_client.get(AUDIT_LIST_URL, {parameter: '2026-02-30'})
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert {'start_date': 'startDate', 'end_date': 'endDate'}[parameter] in response.json()
+
+    def test_extreme_date_filters_preserve_representable_time_boundaries(self, api_client, admin_user):
+        self._create_log(admin_user, 'first', datetime.min.replace(tzinfo=UTC))
+        self._create_log(admin_user, 'last', datetime(9999, 12, 31, 15, 59, 59, 999999, tzinfo=UTC))
+        self._create_log(admin_user, 'next', datetime(9999, 12, 31, 16, tzinfo=UTC))
+        api_client.force_authenticate(user=admin_user)
+
+        response = api_client.get(AUDIT_LIST_URL, {'start_date': '0001-01-01', 'end_date': '9999-12-31'})
+        assert response.status_code == status.HTTP_200_OK
+        assert {log['resourceName'] for log in response.json()['results']} == {'first', 'last'}
 
 
 # ---------------------------------------------------------------------------
@@ -600,3 +749,245 @@ class TestSensitiveMasking:
         migration.scrub_audit_rows(global_apps, None)
         log = AuditLog.objects.get(id=legacy.id)
         assert log.before_data['password'] == '***' and log.before_data['name'] == '张三'
+
+
+@pytest.mark.django_db
+class TestAuditLogDetailProjection:
+    def _request_detail(self, admin_user, log):
+        return _client_for(admin_user).get(_detail_url(log.id))
+
+    def test_supported_user_snapshot_returns_only_safe_mapped_changes(self, admin_user):
+        log = AuditLog.objects.create(
+            # A deleted actor remains readable through the recorded name, without
+            # recovering a linked account phone number.
+            user=None,
+            user_name='历史管理员名',
+            user_phone='',
+            action='update',
+            resource_type='User',
+            resource_id=admin_user.id,
+            description='更新用户: 新姓名',
+            before_data={
+                'name': '旧姓名',
+                'role': 'manager',
+                'status': 'active',
+                'branch_id': 'branch-1',
+                'password': '***',
+                'phone': '',
+                'access_token': 'private-before',
+            },
+            after_data={
+                'name': '新姓名',
+                'role': 'leader',
+                'status': 'active',
+                'branch': 'branch-1',
+                'password': '***',
+                'phone': '13800000000',
+                'access_token': 'private-after',
+            },
+            is_success=True,
+            error_message='raw-error-secret',
+        )
+
+        response = self._request_detail(admin_user, log)
+
+        assert response.status_code == status.HTTP_200_OK
+        detail = response.json()
+        assert detail['userName'] == '历史管理员名'
+        assert detail['description'] == '更新用户: 新姓名'
+        assert detail['failureSummary'] is None
+        assert 'userPhone' not in detail
+        assert 'user' not in detail
+        assert 'errorMessage' not in detail
+        assert 'beforeData' not in detail
+        assert 'afterData' not in detail
+
+        snapshot = detail['snapshot']
+        assert snapshot['state'] == 'comparable'
+        assert snapshot['message'] is None
+        assert [field['key'] for field in snapshot['fields']] == ['name', 'role']
+        assert snapshot['fields'][0] == {
+            'key': 'name', 'label': '姓名',
+            'beforePresent': True, 'beforeValue': '旧姓名',
+            'afterPresent': True, 'afterValue': '新姓名',
+        }
+        assert snapshot['maskedFields'] == [
+            {'key': 'password', 'label': '密码', 'value': '***'},
+        ]
+
+        response_text = response.content.decode('utf-8')
+        for secret in ('13800000000', 'private-before', 'private-after', 'raw-error-secret'):
+            assert secret not in response_text
+
+    def test_failed_response_is_not_projected_as_after_state(self, admin_user):
+        log = AuditLog.objects.create(
+            user=admin_user,
+            user_name='测试管理员',
+            action='update',
+            resource_type='User',
+            before_data={'name': '原名'},
+            after_data={'name': ['failed-name'], 'access_token': 'secret-from-error'},
+            is_success=False,
+            error_message="{'name': ['failed-name'], 'password': 'secret-error'}",
+        )
+
+        response = self._request_detail(admin_user, log)
+
+        assert response.status_code == status.HTTP_200_OK
+        detail = response.json()
+        assert detail['failureSummary'] == '该操作失败，未提供可安全展示的原因。'
+        assert detail['snapshot']['state'] == 'before_only'
+        assert detail['snapshot']['fields'] == [{
+            'key': 'name', 'label': '姓名',
+            'beforePresent': True, 'beforeValue': '原名',
+            'afterPresent': False, 'afterValue': None,
+        }]
+        assert 'secret-from-error' not in response.content.decode('utf-8')
+        assert 'secret-error' not in response.content.decode('utf-8')
+
+    def test_transfer_projection_uses_transfer_serializer_keys(self, admin_user):
+        log = AuditLog.objects.create(
+            user=admin_user,
+            user_name='测试管理员',
+            action='update',
+            resource_type='Transfer',
+            before_data={
+                '单据编号': 'TZ20261208-001',
+                '调拨日期': '2026-12-08',
+                '调出分公司': '杭州分公司',
+                '调入分公司': '宁波分公司',
+                '审批状态': '草稿',
+                'action_type': 'transfer',
+                '备注': 'not part of the display allowlist',
+            },
+            after_data={
+                '单据编号': 'TZ20261208-001',
+                '调拨日期': '2026-12-08',
+                '调出分公司': '杭州分公司',
+                '调入分公司': '苏州分公司',
+                '审批状态': '待审批',
+                'action_type': 'transfer',
+                '备注': 'not part of the display allowlist',
+            },
+        )
+
+        response = self._request_detail(admin_user, log)
+
+        assert response.status_code == status.HTTP_200_OK
+        snapshot = response.json()['snapshot']
+        assert snapshot['state'] == 'comparable'
+        assert snapshot['fields'] == [
+            {
+                'key': 'destination_branch', 'label': '调入分公司',
+                'beforePresent': True, 'beforeValue': '宁波分公司',
+                'afterPresent': True, 'afterValue': '苏州分公司',
+            },
+            {
+                'key': 'status', 'label': '审批状态',
+                'beforePresent': True, 'beforeValue': '草稿',
+                'afterPresent': True, 'afterValue': '待审批',
+            },
+        ]
+        assert 'not part of the display allowlist' not in response.content.decode('utf-8')
+
+    def test_inventory_task_projection_uses_task_serializer_keys(self, admin_user):
+        log = AuditLog.objects.create(
+            user=admin_user,
+            user_name='测试管理员',
+            action='start',
+            resource_type='InventoryTask',
+            before_data={
+                'name': '年度盘点',
+                'branch_id': 'branch-1',
+                'category_id': 'category-1',
+                'kind': 'stock',
+                'status': 'pending',
+            },
+            after_data={
+                'name': '年度盘点',
+                'branch': 'branch-1',
+                'category': 'category-1',
+                'kind': 'stock',
+                'status': 'in_progress',
+            },
+        )
+
+        response = self._request_detail(admin_user, log)
+
+        assert response.status_code == status.HTTP_200_OK
+        snapshot = response.json()['snapshot']
+        assert snapshot['state'] == 'comparable'
+        assert snapshot['fields'] == [{
+            'key': 'status', 'label': '状态',
+            'beforePresent': True, 'beforeValue': 'pending',
+            'afterPresent': True, 'afterValue': 'in_progress',
+        }]
+
+    def test_unsupported_snapshot_is_not_returned(self, admin_user):
+        log = AuditLog.objects.create(
+            user=admin_user,
+            user_name='测试管理员',
+            action='update',
+            resource_type='UnsupportedSecretModel',
+            before_data={'api_secret': 'raw-before-secret'},
+            after_data={'api_secret': 'raw-after-secret'},
+        )
+
+        response = self._request_detail(admin_user, log)
+
+        assert response.status_code == status.HTTP_200_OK
+        snapshot = response.json()['snapshot']
+        assert snapshot == {
+            'state': 'unavailable',
+            'message': '此资源类型暂不支持字段对比',
+            'fields': [],
+            'maskedFields': [],
+        }
+        assert 'raw-before-secret' not in response.content.decode('utf-8')
+        assert 'raw-after-secret' not in response.content.decode('utf-8')
+
+    @pytest.mark.parametrize(
+        ('before_data', 'after_data', 'expected_state'),
+        [
+            ({'name': '删除前'}, None, 'before_only'),
+            (None, {'name': '创建后'}, 'after_only'),
+            (None, None, 'unavailable'),
+        ],
+    )
+    def test_snapshot_projection_marks_one_sided_or_missing_data(
+        self, admin_user, before_data, after_data, expected_state,
+    ):
+        log = AuditLog.objects.create(
+            user=admin_user,
+            user_name='测试管理员',
+            action='update',
+            resource_type='User',
+            before_data=before_data,
+            after_data=after_data,
+        )
+
+        response = self._request_detail(admin_user, log)
+
+        assert response.status_code == status.HTTP_200_OK
+        detail = response.json()
+        assert detail['snapshot']['state'] == expected_state
+        assert detail['snapshot']['message'] == ('此日志未记录可比较的字段快照' if expected_state == 'unavailable' else None)
+        if expected_state == 'before_only':
+            assert detail['snapshot']['fields'][0]['afterPresent'] is False
+        if expected_state == 'after_only':
+            assert detail['snapshot']['fields'][0]['beforePresent'] is False
+
+    def test_staff_cannot_read_safe_detail_projection(self, staff_user):
+        log = AuditLog.objects.create(
+            user=staff_user,
+            user_name=staff_user.name,
+            action='update',
+            resource_type='User',
+            before_data={'name': 'before'},
+            after_data={'name': 'after'},
+        )
+
+        response = _client_for(staff_user).get(_detail_url(log.id))
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert set(response.json()) == {'detail'}

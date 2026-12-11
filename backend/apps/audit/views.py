@@ -1,20 +1,40 @@
 from rest_framework import viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import NotFound
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from django.db.models import Count, Q, Max
 from django.db.models.functions import TruncDate
 from django.utils import timezone
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 from django.contrib.auth import get_user_model
+from zoneinfo import ZoneInfo
 
 from core.permissions import IsAdmin
 from core.pagination import StandardPagination
 from .models import AuditLog
 from .serializers import AuditLogSerializer, AuditLogBriefSerializer
 from .filters import AuditLogFilterSet
+from .catalog import build_audit_filter_options
 
 User = get_user_model()
+AUDIT_TIME_ZONE = ZoneInfo('Asia/Shanghai')
+
+
+class AuditLogPagination(StandardPagination):
+    def get_page_number(self, request, paginator):
+        page_number = super().get_page_number(request, paginator)
+        try:
+            number = int(page_number)
+        except ValueError:
+            return page_number
+
+        if number > 1 and number > paginator.num_pages:
+            detail = self.invalid_page_message.format(
+                page_number=page_number, message=paginator.error_messages['no_results'],
+            )
+            raise NotFound({'detail': detail, 'code': 'page_out_of_range'})
+        return page_number
 
 
 class AuditLogViewSet(viewsets.ReadOnlyModelViewSet):
@@ -22,11 +42,11 @@ class AuditLogViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = AuditLog.objects.select_related('user').all()
     serializer_class = AuditLogSerializer
     permission_classes = [IsAuthenticated, IsAdmin]
-    pagination_class = StandardPagination
+    pagination_class = AuditLogPagination
     filterset_class = AuditLogFilterSet
     # Audit data is a system-administrator-only surface.
     ordering_fields = ['created_at', 'action']
-    ordering = ['-created_at']
+    ordering = ['-created_at', '-id']
 
     @staticmethod
     def _resource_branch_ids(log):
@@ -117,30 +137,47 @@ class AuditLogViewSet(viewsets.ReadOnlyModelViewSet):
         return AuditLogSerializer
 
     @action(detail=False, methods=['get'])
+    def filter_options(self, request):
+        """Return stable audit filters plus every code visible to this user."""
+        return Response(build_audit_filter_options(self.get_queryset()))
+
+    @action(detail=False, methods=['get'])
     def statistics(self, request):
         """操作统计 - 最近7天"""
-        today = timezone.now().date()
-        week_ago = today - timedelta(days=7)
+        today = timezone.now().astimezone(AUDIT_TIME_ZONE).date()
+        first_day = today - timedelta(days=6)
+        start_at = datetime.combine(first_day, time.min, tzinfo=AUDIT_TIME_ZONE)
+        end_at = datetime.combine(today + timedelta(days=1), time.min, tzinfo=AUDIT_TIME_ZONE)
 
-        # 按日期分组统计
-        daily_stats = self.get_queryset().filter(
-            created_at__date__gte=week_ago,
+        grouped_stats = self.get_queryset().filter(
+            created_at__gte=start_at,
+            created_at__lt=end_at,
         ).annotate(
-            date=TruncDate('created_at')
+            date=TruncDate('created_at', tzinfo=AUDIT_TIME_ZONE)
         ).values('date').annotate(
             total=Count('id'),
             success=Count('id', filter=Q(is_success=True)),
             failed=Count('id', filter=Q(is_success=False)),
-        ).order_by('-date')
+        ).order_by('date')
 
-        return Response(list(daily_stats))
+        stats_by_date = {item['date']: item for item in grouped_stats}
+        return Response([
+            stats_by_date.get(day, {
+                'date': day,
+                'total': 0,
+                'success': 0,
+                'failed': 0,
+            })
+            for day in (first_day + timedelta(days=offset) for offset in range(7))
+        ])
+
 
     @action(detail=False, methods=['get'])
     def by_action(self, request):
         """按操作类型统计"""
         stats = self.get_queryset().values('action').annotate(
             count=Count('id'),
-        ).order_by('-count')
+        ).order_by('-count', 'action')
 
         return Response(list(stats))
 
@@ -149,7 +186,7 @@ class AuditLogViewSet(viewsets.ReadOnlyModelViewSet):
         """按资源类型统计"""
         stats = self.get_queryset().values('resource_type').annotate(
             count=Count('id'),
-        ).order_by('-count')[:20]
+        ).order_by('-count', 'resource_type')[:20]
 
         return Response(list(stats))
 

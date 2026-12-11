@@ -274,7 +274,7 @@ def changes_by_item(request):
 
     ACTION_COLS = {
         'purchase': '入库', 'assign': '领用',
-        'transfer': '调拨', 'recovery': '回收',
+        'return': '归还', 'transfer': '调拨', 'recovery': '回收',
     }
     stats = (
         lines.values(

@@ -13,13 +13,85 @@
 from django.core.management.base import BaseCommand
 from django.db.models import Count
 
-from apps.assets.models import AssetStock, FixedAsset, LedgerAdjustment, ConsumableMigrationRun
+from apps.assets.models import (
+    AssetStock,
+    ConsumableMigrationRun as LegacyConsumableMigrationRun,
+    FixedAsset,
+    LedgerAdjustment,
+)
 from apps.assets.services.ledger import _line_plan, dispose_spec_deltas
-from apps.categories.models import Category
+from apps.categories.models import Category, ConsumableMigrationRun
 from apps.transfers.models import Transfer
 
 EFFECTIVE_TRANSFER_STATUSES = ('已通过', '已入库')
 STATE_COLUMN = {'在库': '在库数量', '在用': '在用数量', '回收库': '回收库数量'}
+MIGRATION_RUN_STATUSES = ('applied', 'reported')
+
+
+def _load_consumable_migration_evidence():
+    """Load usable cutover times from the current and legacy run tables."""
+    evidence = {}
+    sources = (
+        ('categories', ConsumableMigrationRun),
+        ('assets', LegacyConsumableMigrationRun),
+    )
+    for source, model in sources:
+        runs = model.objects.filter(status__in=MIGRATION_RUN_STATUSES).order_by().values(
+            'created_at', 'asset_codes',
+        )
+        for run in runs:
+            for code in run['asset_codes'] or ():
+                if not isinstance(code, str) or not code:
+                    continue
+                evidence.setdefault(code, {}).setdefault(run['created_at'], set()).add(source)
+    return evidence
+
+
+def _possible_assignment_management_types(transfer, migration_times):
+    """Return management types possible when this assignment posted."""
+    approval_time = transfer.审批时间
+    if approval_time is not None and approval_time < transfer.created_at:
+        return {
+            Category.MANAGEMENT_QUANTITY,
+            Category.MANAGEMENT_CONSUMABLE,
+        }
+
+    if approval_time is not None:
+        return {
+            Category.MANAGEMENT_QUANTITY
+            if approval_time < migration_time
+            else Category.MANAGEMENT_CONSUMABLE
+            for migration_time in migration_times
+        }
+
+    possible_types = set()
+    for migration_time in migration_times:
+        if transfer.created_at < migration_time:
+            possible_types.update((
+                Category.MANAGEMENT_QUANTITY,
+                Category.MANAGEMENT_CONSUMABLE,
+            ))
+        else:
+            possible_types.add(Category.MANAGEMENT_CONSUMABLE)
+    return possible_types
+
+
+def _line_plan_by_management_type(transfer, line, management_type):
+    item = line.item
+    current_type = item.management_type
+    item.management_type = management_type
+    try:
+        plan = _line_plan(transfer, line)
+    finally:
+        item.management_type = current_type
+    return plan
+
+
+def _describe_migration_evidence(evidence, migration_times):
+    return '; '.join(
+        f"{','.join(sorted(evidence[migration_time]))}={migration_time.isoformat()}"
+        for migration_time in migration_times
+    )
 
 
 class Command(BaseCommand):
@@ -64,13 +136,10 @@ class Command(BaseCommand):
 
         # A targeted consumable migration changes the current planning rule,
         # while historical assignment documents retain quantity-management
-        # semantics. Replay those pre-migration documents with the old rule.
-        quantity_until = {}
-        for run in ConsumableMigrationRun.objects.filter(
-            status__in=(ConsumableMigrationRun.STATUS_APPLIED, ConsumableMigrationRun.STATUS_REPORTED),
-        ).order_by('created_at'):
-            for code in run.asset_codes or ():
-                quantity_until.setdefault(code, run.created_at)
+        # semantics. Both the current category table and its legacy assets
+        # counterpart are valid migration evidence.
+        migration_evidence = _load_consumable_migration_evidence()
+        pending_migration_reviews = []
 
         for t in transfers:
             for line in t.lines.all():
@@ -80,16 +149,39 @@ class Command(BaseCommand):
                         bump(branch, item, column, delta)
                     continue
                 item = line.item
-                original_management_type = item.management_type
-                if (
-                    item.asset_code in quantity_until
-                    and t.created_at < quantity_until[item.asset_code]
-                ):
-                    item.management_type = Category.MANAGEMENT_QUANTITY
-                try:
+                migration_evidence_for_code = migration_evidence.get(item.asset_code)
+                if t.action_type == 'assign' and migration_evidence_for_code:
+                    migration_times = sorted(migration_evidence_for_code)
+                    possible_types = _possible_assignment_management_types(t, migration_times)
+                    candidate_plans = {
+                        management_type: _line_plan_by_management_type(t, line, management_type)
+                        for management_type in possible_types
+                    }
+                    signatures = {
+                        tuple(sorted(
+                            (
+                                str(branch.id) if branch else '',
+                                str(planned_item.id) if planned_item else '',
+                                column,
+                                delta,
+                            )
+                            for branch, planned_item, column, delta in plan
+                        ))
+                        for plan in candidate_plans.values()
+                    }
+                    if len(signatures) > 1:
+                        pending_migration_reviews.append((
+                            t,
+                            line,
+                            item.asset_code,
+                            _describe_migration_evidence(
+                                migration_evidence_for_code, migration_times,
+                            ),
+                        ))
+                        continue
+                    plan = next(iter(candidate_plans.values()))
+                else:
                     plan = _line_plan(t, line)
-                finally:
-                    item.management_type = original_management_type
                 for branch, item, column, delta in plan:
                     bump(branch, item, column, delta)
 
@@ -168,12 +260,26 @@ class Command(BaseCommand):
             for w in warnings:
                 self.stdout.write(self.style.WARNING(f'警告：{w}'))
 
+        if pending_migration_reviews:
+            self.stdout.write(self.style.ERROR(
+                f'发现 {len(pending_migration_reviews)} 条历史领用的迁移时间证据待核实：'
+            ))
+            for transfer, line, asset_code, evidence in pending_migration_reviews:
+                branch = transfer.from_branch.name if transfer.from_branch else transfer.调出分公司
+                self.stdout.write(self.style.ERROR(
+                    f'  {branch} × {asset_code} × 单据 {transfer.单据编号 or transfer.pk} '
+                    f'第 {line.行号} 行；创建 {transfer.created_at.isoformat()}；'
+                    f'审批 {transfer.审批时间.isoformat() if transfer.审批时间 else "缺失"}；'
+                    f'迁移证据 {evidence}'
+                ))
+
         if diffs:
             self.stdout.write(self.style.ERROR(f'台账对账发现 {len(diffs)} 处差异：'))
             for label, column, actual, exp in diffs:
                 self.stdout.write(self.style.ERROR(
                     f'  {label} [{column}] 台账值={actual} 期望值={exp}'
                 ))
+        if diffs or pending_migration_reviews:
             raise SystemExit(1)
 
         self.stdout.write(self.style.SUCCESS(

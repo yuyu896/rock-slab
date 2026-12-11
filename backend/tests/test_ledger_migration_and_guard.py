@@ -39,6 +39,64 @@ def _check():
 
 @pytest.mark.django_db
 class TestCheckLedgerConsistency:
+    def test_consumable_migration_evidence_reads_current_and_legacy_tables(self):
+        from apps.assets.models import ConsumableMigrationRun as LegacyRun
+        from apps.assets.management.commands.check_ledger_consistency import (
+            _load_consumable_migration_evidence,
+        )
+        from apps.categories.models import ConsumableMigrationRun
+
+        ConsumableMigrationRun.objects.create(
+            source_filename='current.xlsx', source_sha256='1' * 64,
+            asset_codes=['CURRENT-CODE', 'SHARED-CODE'], snapshot={},
+            status=ConsumableMigrationRun.STATUS_REPORTED,
+        )
+        LegacyRun.objects.create(
+            asset_codes=['LEGACY-CODE', 'SHARED-CODE'],
+            status=LegacyRun.STATUS_APPLIED,
+        )
+        LegacyRun.objects.create(
+            asset_codes=['FAILED-CODE'], status=LegacyRun.STATUS_FAILED,
+        )
+
+        evidence = _load_consumable_migration_evidence()
+
+        assert set(evidence) == {'CURRENT-CODE', 'LEGACY-CODE', 'SHARED-CODE'}
+        assert all(evidence['CURRENT-CODE'].values())
+        assert all(evidence['LEGACY-CODE'].values())
+        assert len(evidence['SHARED-CODE']) == 2
+
+    def test_assignment_management_type_uses_approval_time_and_flags_ambiguity(self):
+        from datetime import datetime, timedelta, timezone
+        from types import SimpleNamespace
+        from apps.assets.management.commands.check_ledger_consistency import (
+            _possible_assignment_management_types,
+        )
+        from apps.categories.models import Category
+
+        created_at = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        cutover = created_at + timedelta(days=2)
+        before = SimpleNamespace(
+            created_at=created_at,
+            审批时间=created_at + timedelta(days=1),
+        )
+        after = SimpleNamespace(
+            created_at=created_at,
+            审批时间=created_at + timedelta(days=3),
+        )
+        ambiguous = SimpleNamespace(created_at=created_at, 审批时间=None)
+
+        assert _possible_assignment_management_types(before, [cutover]) == {
+            Category.MANAGEMENT_QUANTITY,
+        }
+        assert _possible_assignment_management_types(after, [cutover]) == {
+            Category.MANAGEMENT_CONSUMABLE,
+        }
+        assert _possible_assignment_management_types(ambiguous, [cutover]) == {
+            Category.MANAGEMENT_QUANTITY,
+            Category.MANAGEMENT_CONSUMABLE,
+        }
+
     def test_zero_diff_after_documents(self, branch):
         item = _item('CK-001')
         ledger.apply_adjustment(branch, item, ledger.COLUMN_STOCK, 10, '造数')
@@ -73,7 +131,8 @@ class TestCheckLedgerConsistency:
         code, _ = _check()
         assert code == 0
 
-    def test_historical_assignment_uses_quantity_rule_after_consumable_migration(self, branch):
+    @pytest.mark.parametrize('has_approval_time', [True, False])
+    def test_historical_assignment_uses_migration_evidence(self, branch, has_approval_time):
         from datetime import date, timedelta
         from django.utils import timezone
         from apps.assets.models import AssetStock
@@ -92,9 +151,11 @@ class TestCheckLedgerConsistency:
             transfer=transfer, item=item,
             **{'\u884c\u53f7': 1, '\u6570\u91cf': 5},
         )
-        Transfer.objects.filter(pk=transfer.pk).update(
-            created_at=timezone.now() - timedelta(days=1),
-        )
+        assignment_time = timezone.now() - timedelta(days=1)
+        updates = {'created_at': assignment_time}
+        if has_approval_time:
+            updates['审批时间'] = assignment_time
+        Transfer.objects.filter(pk=transfer.pk).update(**updates)
         item.management_type = Category.MANAGEMENT_CONSUMABLE
         item.save(update_fields=['management_type'])
         AssetStock.objects.create(branch=branch, item=item, **{'\u5728\u7528\u6570\u91cf': 0})
@@ -121,7 +182,12 @@ class TestCheckLedgerConsistency:
 
         code, text = _check()
 
-        assert code == 0, text
+        if has_approval_time:
+            assert code == 0, text
+        else:
+            assert code == 1
+            assert '迁移时间证据待核实' in text
+            assert 'CK-MIGRATED-001' in text
 
 
 # ---------------------------------------------------------------------------

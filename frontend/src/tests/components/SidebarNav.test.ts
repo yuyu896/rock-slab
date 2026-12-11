@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
+import { createMemoryHistory, createRouter } from 'vue-router'
 
 vi.mock('@/api/inventories', () => ({
   getInventoryTasks: vi.fn().mockResolvedValue({ data: { count: 0 } }),
@@ -30,17 +31,17 @@ vi.mock('@/store/user', () => ({
   }),
 }))
 
-vi.mock('vue-router', () => ({
-  useRoute: () => ({ path: '/dashboard' }),
-  useRouter: () => ({ push: vi.fn() }),
-}))
-
 import SidebarNav from '@/components/layout/SidebarNav.vue'
 import { getFixedAssets } from '@/api/assets'
 
-function mountNav() {
-  const wrapper = mount(SidebarNav, { props: { isCollapsed: false } })
-  return wrapper
+function mountNav(router = createRouter({
+  history: createMemoryHistory(),
+  routes: [{ path: '/:page(.*)*', component: { template: '<div />' } }],
+})) {
+  return mount(SidebarNav, {
+    props: { isCollapsed: false },
+    global: { plugins: [router] },
+  })
 }
 
 function findInstanceItem(wrapper: ReturnType<typeof mountNav>) {
@@ -105,8 +106,22 @@ describe('SidebarNav 权限可见性', () => {
 
     permissions.isAdmin = true
     const adminNav = mountNav()
-    expect(adminNav.text()).toContain('审计日志')
+    expect(adminNav.get('a[href="/audit"]').text()).toContain('审计日志')
     permissions.isAdmin = false
+  })
+
+  it('子菜单按钮展开后，链接进入键盘导航顺序', async () => {
+    permissions.codes = ['view_categories']
+    const wrapper = mountNav()
+    const button = wrapper.get('button.nav-group-toggle')
+    const submenu = wrapper.get('.nav-submenu')
+
+    expect(button.attributes('aria-expanded')).toBe('false')
+    expect(submenu.attributes()).toHaveProperty('inert')
+    await button.trigger('click')
+    expect(button.attributes('aria-expanded')).toBe('true')
+    expect(submenu.attributes()).not.toHaveProperty('inert')
+    expect(submenu.get('a[href="/categories"]').text()).toBe('品目列表')
   })
 
   it('仅有维护对账权限时隐藏对账入口', () => {

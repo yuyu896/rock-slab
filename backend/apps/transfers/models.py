@@ -14,6 +14,9 @@ class Transfer(UUIDModel, TimestampedModel):
     ]
 
     ACTION_ASSIGN = 'assign'
+    # Internal compatibility for historical rows. The retired action is not
+    # part of ACTION_CHOICES and has no creation or lifecycle route.
+    ACTION_RETURN = 'return'
     ACTION_TRANSFER = 'transfer'
     ACTION_PURCHASE = 'purchase'
     ACTION_RECOVERY = 'recovery'

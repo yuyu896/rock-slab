@@ -117,6 +117,8 @@ class TransferViewSet(DataScopeMixin, viewsets.ModelViewSet):
 
         if action == 'export_excel':
             export_type = request.query_params.get('type', 'transfer')
+            if export_type == Transfer.ACTION_RETURN:
+                return '__invalid_transfer_action__'
             action_type = self.EXPORT_ACTION_TYPES.get(export_type)
             if action_type is None:
                 raise ValidationError({'type': 'Unsupported transfer export type'})
@@ -427,6 +429,15 @@ class TransferViewSet(DataScopeMixin, viewsets.ModelViewSet):
     def assign(self, request):
         """资产领用"""
         return self._create_action(request, Transfer.ACTION_ASSIGN)
+
+
+    @action(detail=False, methods=['post'], url_path='return', permission_classes=[IsAuthenticated])
+    def return_asset(self, request):
+        """Keep the retired endpoint explicit for clients with saved URLs."""
+        return Response(
+            {'detail': '归还功能已停用'},
+            status=status.HTTP_410_GONE,
+        )
 
 
     @action(detail=False, methods=['post'])

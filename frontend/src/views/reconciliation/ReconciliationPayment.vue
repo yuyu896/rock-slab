@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Download } from '@element-plus/icons-vue'
 import {
@@ -15,15 +15,32 @@ import { useRouter } from 'vue-router'
 
 const userStore = useUserStore()
 const router = useRouter()
-const { currentTaskId, currentTask } = useReconciliationTask()
+const {
+  currentTaskId, currentTask, taskLoading, taskLoadError, taskSelectionVersion, taskRequestVersion, setTask,
+} = useReconciliationTask()
 
 const canManageReconciliation = computed(() => userStore.can('manage_reconciliation'))
 const canViewReconciliation = computed(() => userStore.can('view_reconciliation'))
 
 const summary = ref<ReconciliationPaymentSummary | null>(null)
-const loading = ref(false)
+const summaryLoading = ref(false)
+const summaryLoadError = ref(false)
 const archiving = ref(false)
 const exporting = ref(false)
+let summaryRequest = 0
+let disposed = false
+
+const selectedTask = computed(() => {
+  const task = currentTask.value
+  return task?.id === currentTaskId.value ? task : null
+})
+const ready = computed(() => !!selectedTask.value && !!summary.value && !taskLoading.value && !summaryLoading.value)
+const canArchiveTask = computed(() => ready.value && selectedTask.value?.status === 'draft' && !!summary.value?.canArchive)
+const loadError = computed(() => {
+  if (taskLoadError.value) return '加载对账任务失败'
+  if (summaryLoadError.value) return '加载待付金额失败'
+  return ''
+})
 
 function formatMoney(value: string | null | undefined) {
   if (!value) return '—'
@@ -48,30 +65,49 @@ function resultTypeLabel(t: string) {
 }
 
 const pendingRowCount = computed(() => summary.value?.branches.reduce((s: number, b: ReconciliationPaymentBranch) => s + b.diffCount, 0) ?? 0)
+const archiveHint = computed(() => {
+  if (!ready.value) return ''
+  if (selectedTask.value?.status === 'archived') return '任务已归档'
+  return summary.value?.canArchive ? '' : `仍有 ${pendingRowCount.value} 条差异未处理`
+})
 
 async function loadSummary() {
-  if (!currentTaskId.value) return
-  loading.value = true
+  const taskId = currentTaskId.value
+  const selectionVersion = taskSelectionVersion.value
+  const request = ++summaryRequest
+  summary.value = null
+  summaryLoadError.value = false
+  summaryLoading.value = !!taskId
+  if (!taskId) return
+
+  const isCurrent = () => request === summaryRequest && selectionVersion === taskSelectionVersion.value
   try {
-    const { data } = await getPaymentSummary(currentTaskId.value)
-    summary.value = data
+    const { data } = await getPaymentSummary(taskId)
+    if (isCurrent()) summary.value = data
   } catch {
-    ElMessage.error('加载待付金额失败')
+    if (isCurrent()) summaryLoadError.value = true
   } finally {
-    loading.value = false
+    if (isCurrent()) summaryLoading.value = false
   }
 }
 
+function retryLoad() {
+  const taskId = currentTaskId.value
+  if (!taskId) return
+  if (taskLoadError.value) void setTask(taskId)
+  else if (summaryLoadError.value) void loadSummary()
+}
+
 async function doExport() {
-  if (!currentTaskId.value || !canViewReconciliation.value || exporting.value) return
+  const task = selectedTask.value
+  if (!task || !ready.value || !canViewReconciliation.value || exporting.value) return
+  const { id, period, supplierName } = task
   exporting.value = true
   try {
-    const response = await exportPayment(currentTaskId.value)
+    const response = await exportPayment(id)
     const blob = response.data
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
-    const period = currentTask.value?.period ?? ''
-    const supplierName = currentTask.value?.supplierName ?? ''
     a.href = url
     a.download = `付款明细-${period}-${supplierName}.xlsx`
     document.body.appendChild(a)
@@ -86,22 +122,33 @@ async function doExport() {
 }
 
 async function doArchive() {
-  if (!currentTaskId.value || !canManageReconciliation.value || archiving.value) return
-  if (!summary.value?.canArchive) return
-  try {
-    await ElMessageBox.confirm('确认归档此对账任务？归档后不可修改。', '归档确认', {
-      confirmButtonText: '确认归档',
-      cancelButtonText: '取消',
-      type: 'warning',
-    })
-  } catch {
-    return
-  }
+  const task = selectedTask.value
+  if (!task || !canArchiveTask.value || !canManageReconciliation.value || archiving.value) return
+  const { id, supplierName, period, billingPeriod, currentVersion } = task
+  const selectionVersion = taskSelectionVersion.value
   archiving.value = true
   try {
-    await archiveReconciliationTask(currentTaskId.value)
+    try {
+      await ElMessageBox.confirm(
+        `确认归档「${supplierName}」的对账任务？对账月份 ${period}，结算账期 ${billingPeriod}。归档后不可修改。`,
+        '归档确认',
+        { confirmButtonText: '确认归档', cancelButtonText: '取消', type: 'warning' },
+      )
+    } catch {
+      return
+    }
+    if (disposed) return
+    const confirmedTask = selectedTask.value
+    if (selectionVersion !== taskSelectionVersion.value || confirmedTask?.id !== id
+      || confirmedTask.supplierName !== supplierName || confirmedTask.period !== period
+      || confirmedTask.billingPeriod !== billingPeriod || confirmedTask.currentVersion !== currentVersion
+      || !canArchiveTask.value || !canManageReconciliation.value) {
+      ElMessage.warning('当前对账任务或归档条件已变化，请重新核对')
+      return
+    }
+    await archiveReconciliationTask(id)
     ElMessage.success('任务已归档')
-    await loadSummary()
+    if (!disposed && selectionVersion === taskSelectionVersion.value) await setTask(id)
   } catch {
     ElMessage.error('归档失败')
   } finally {
@@ -109,25 +156,23 @@ async function doArchive() {
   }
 }
 
-watch(() => currentTaskId.value, (newId) => {
-  if (newId) {
-    void loadSummary()
-  } else {
-    summary.value = null
-  }
-}, { immediate: true })
+watch(taskRequestVersion, loadSummary, { immediate: true, flush: 'sync' })
+onBeforeUnmount(() => {
+  disposed = true
+  summaryRequest++
+})
 </script>
 
 <template>
   <div class="payment-page page-fill">
     <!-- Current task supplier banner -->
-    <div v-if="currentTask" class="supplier-banner">
-      <span class="supplier-banner-name">{{ currentTask.supplierName }}</span>
+    <div v-if="ready && selectedTask" class="supplier-banner">
+      <span class="supplier-banner-name">{{ selectedTask.supplierName }}</span>
       <span class="supplier-banner-sep">·</span>
-      <span class="supplier-banner-period">对账月份 {{ currentTask.period }}</span>
+      <span class="supplier-banner-period">对账月份 {{ selectedTask.period }}</span>
       <span class="supplier-banner-sep">·</span>
-      <span class="supplier-banner-period">结算账期 {{ currentTask.billingPeriod }}</span>
-      <span class="supplier-banner-version">v{{ currentTask.currentVersion ?? 1 }}</span>
+      <span class="supplier-banner-period">结算账期 {{ selectedTask.billingPeriod }}</span>
+      <span class="supplier-banner-version">v{{ selectedTask.currentVersion ?? 1 }}</span>
     </div>
 
     <!-- Empty state when no task selected -->
@@ -140,7 +185,7 @@ watch(() => currentTaskId.value, (newId) => {
       <!-- Page header -->
       <header class="page-header">
         <div class="header-info">
-          <h1 class="page-title">待付金额<template v-if="currentTask"> · {{ currentTask.supplierName }}</template></h1>
+          <h1 class="page-title">待付金额<template v-if="ready && selectedTask"> · {{ selectedTask.supplierName }}</template></h1>
           <p class="page-subtitle">金额汇总与付款明细</p>
         </div>
         <div class="header-actions">
@@ -148,22 +193,22 @@ watch(() => currentTaskId.value, (newId) => {
             v-if="canViewReconciliation"
             :icon="Download"
             :loading="exporting"
-            :disabled="exporting"
+            :disabled="exporting || !ready"
             @click="doExport"
           >
             导出
           </el-button>
           <el-tooltip
             v-if="canManageReconciliation"
-            :content="summary && !summary.canArchive ? `仍有 ${pendingRowCount} 条差异未处理` : ''"
-            :disabled="summary?.canArchive ?? false"
+            :content="archiveHint"
+            :disabled="!archiveHint"
             placement="top"
           >
             <span>
               <el-button
                 type="primary"
                 :loading="archiving"
-                :disabled="archiving || !summary?.canArchive"
+                :disabled="archiving || !canArchiveTask"
                 @click="doArchive"
               >
                 归档
@@ -173,8 +218,14 @@ watch(() => currentTaskId.value, (newId) => {
         </div>
       </header>
 
+      <div v-if="loadError" class="empty-filter" role="alert">
+        <span>{{ loadError }}</span>
+        <el-button @click="retryLoad">重试</el-button>
+      </div>
+      <div v-else-if="!ready" class="empty-filter" role="status">正在加载待付金额…</div>
+
       <!-- Amount cards -->
-      <div v-loading="loading" class="amount-cards">
+      <div v-if="ready" class="amount-cards">
         <div class="amount-card">
           <span class="amount-label">已确认</span>
           <strong class="amount-value amount-confirmed">{{ formatMoney(summary?.confirmedAmount) }}</strong>
@@ -190,9 +241,8 @@ watch(() => currentTaskId.value, (newId) => {
       </div>
 
       <!-- Detail table -->
-      <div class="table-wrap">
+      <div v-if="ready" class="table-wrap">
         <el-table
-          v-loading="loading"
           :data="summary?.branches ?? []"
           row-key="branchId"
           stripe
@@ -246,7 +296,7 @@ watch(() => currentTaskId.value, (newId) => {
             </template>
           </el-table-column>
         </el-table>
-        <div v-if="!loading && !(summary?.branches ?? []).length" class="empty-filter">暂无付款明细数据。</div>
+        <div v-if="!(summary?.branches ?? []).length" class="empty-filter">暂无付款明细数据。</div>
       </div>
     </template>
   </div>

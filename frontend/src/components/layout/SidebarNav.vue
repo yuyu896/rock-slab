@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 import { getInventoryTasks } from '@/api/inventories'
 import { getFixedAssets } from '@/api/assets'
 import { useUserStore } from '@/store/user'
@@ -19,9 +19,9 @@ interface NavItem {
 const props = defineProps<{
   isCollapsed: boolean
 }>()
+const emit = defineEmits<{ navigate: [] }>()
 
 const route = useRoute()
-const router = useRouter()
 const userStore = useUserStore()
 
 const activeMenu = computed(() => route.path)
@@ -123,8 +123,10 @@ const navItems = computed<NavItem[]>(() => {
   })
 })
 
-const navigateTo = (path: string) => {
-  router.push(path)
+function notifyNavigation(event: MouseEvent) {
+  if (event.button === 0 && !event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey) {
+    emit('navigate')
+  }
 }
 
 /** 全部导航叶子路径（判断本路径是否被更深的兄弟导航项承接） */
@@ -176,43 +178,58 @@ const getIcon = (name: string) => {
 </script>
 
 <template>
-  <nav class="sidebar-nav">
+  <nav class="sidebar-nav" aria-label="主导航">
     <ul class="nav-list">
       <li v-for="item in navItems" :key="item.path" class="nav-item">
-        <a
+        <RouterLink
           v-if="!item.children"
           class="nav-link"
           :class="{ active: isActive(item.path) }"
-          @click="navigateTo(item.path)"
+          :to="item.path"
+          :aria-label="isCollapsed ? item.label : undefined"
+          @click="notifyNavigation"
         >
-          <span class="nav-icon" v-html="getIcon(item.icon)" />
+          <span class="nav-icon" aria-hidden="true" v-html="getIcon(item.icon)" />
           <transition name="fade">
             <span v-if="!isCollapsed" class="nav-label">{{ item.label }}</span>
           </transition>
           <span v-if="item.badge && !isCollapsed" class="nav-badge">{{ item.badge }}</span>
-        </a>
+        </RouterLink>
 
         <template v-else>
-          <a class="nav-link" :class="{ active: isActive(item.path) || isChildActive(item) }" @click.stop="toggleDropdown(item.path)">
-            <span class="nav-icon" v-html="getIcon(item.icon)" />
+          <button
+            type="button"
+            class="nav-link nav-group-toggle"
+            :class="{ active: isActive(item.path) || isChildActive(item) }"
+            :aria-expanded="!isCollapsed && expandedMenus.has(item.path)"
+            :aria-label="isCollapsed ? item.label : undefined"
+            @click="toggleDropdown(item.path)"
+          >
+            <span class="nav-icon" aria-hidden="true" v-html="getIcon(item.icon)" />
             <transition name="fade">
               <span v-if="!isCollapsed" class="nav-label">{{ item.label }}</span>
             </transition>
-            <svg v-if="!isCollapsed" class="nav-arrow" :class="{ rotated: expandedMenus.has(item.path) }" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <svg v-if="!isCollapsed" class="nav-arrow" :class="{ rotated: expandedMenus.has(item.path) }" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <path d="M9 18l6-6-6-6" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
-          </a>
-          <div v-if="!isCollapsed" class="nav-submenu" :class="{ expanded: expandedMenus.has(item.path) }">
-            <a
+          </button>
+          <div
+            v-if="!isCollapsed"
+            class="nav-submenu"
+            :class="{ expanded: expandedMenus.has(item.path) }"
+            :inert="!expandedMenus.has(item.path)"
+          >
+            <RouterLink
               v-for="child in item.children"
               :key="child.path"
               class="nav-submenu-item"
               :class="{ active: isActive(child.path) }"
-              @click="navigateTo(child.path)"
+              :to="child.path"
+              @click="notifyNavigation"
             >
               {{ child.label }}
               <span v-if="child.badge" class="nav-badge">{{ child.badge }}</span>
-            </a>
+            </RouterLink>
           </div>
         </template>
       </li>
@@ -254,9 +271,15 @@ const getIcon = (name: string) => {
   color: rgba(255, 255, 255, 1);
 }
 
-.nav-link:focus-visible {
+.nav-link:focus-visible,
+.nav-submenu-item:focus-visible {
   outline: 2px solid var(--color-primary-300);
-  outline-offset: 2px;
+  outline-offset: -2px;
+}
+
+.nav-group-toggle {
+  width: 100%;
+  text-align: left;
 }
 
 .nav-link.active {
@@ -345,6 +368,12 @@ const getIcon = (name: string) => {
   .nav-link {
     min-height: 44px;
     padding: var(--space-3) var(--space-4);
+  }
+
+  .nav-submenu-item {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
   }
 }
 </style>

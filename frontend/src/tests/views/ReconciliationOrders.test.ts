@@ -1,15 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import { computed, defineComponent, h, inject, provide, type ComputedRef } from 'vue'
+import { computed, defineComponent, h, inject, provide, ref, type ComputedRef } from 'vue'
 
 const permissionState = vi.hoisted(() => ({
   can: vi.fn((_code: string) => true),
 }))
 
 const mockComposable = vi.hoisted(() => ({
-  currentTask: { value: null as unknown },
   setTask: vi.fn(async (_id: string) => {}),
 }))
+const mockCurrentTask = ref(null)
 
 const mockRouter = vi.hoisted(() => ({
   push: vi.fn(async (_to: string) => {}),
@@ -49,7 +49,7 @@ vi.mock('@/utils/importTemplate', () => ({
 vi.mock('@/composables/useReconciliationTask', () => ({
   useReconciliationTask: () => ({
     currentTaskId: { value: '' },
-    currentTask: mockComposable.currentTask,
+    currentTask: mockCurrentTask,
     taskOptions: { value: [] },
     loadTaskOptions: vi.fn(async () => {}),
     setTask: mockComposable.setTask,
@@ -169,7 +169,7 @@ describe('ReconciliationOrders 页1', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     permissionState.can.mockImplementation(() => true)
-    mockComposable.currentTask.value = null
+    mockCurrentTask.value = null
     mockComposable.setTask.mockClear()
     mockRouter.push.mockClear()
     vi.mocked(getReconciliationTasks).mockResolvedValue({
@@ -181,7 +181,7 @@ describe('ReconciliationOrders 页1', () => {
     const wrapper = mountPage()
     await flushPromises()
 
-    expect(wrapper.text()).toContain('对账 · 供应商订单')
+    expect(wrapper.get('h1').text()).toBe('供应商订单')
     const importButton = wrapper.findAll('button').find((button) => button.text().includes('导入订单'))
     expect(importButton).toBeDefined()
 
