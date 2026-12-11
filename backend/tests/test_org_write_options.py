@@ -41,7 +41,8 @@ class TestUserWriteOptions:
         assert str(target.id) in rows
         assert str(outside.id) not in rows
         assert set(rows[str(target.id)]) == {
-            'id', 'name', 'phone', 'role', 'status', 'branch', 'branch_name',
+            'id', 'name', 'phone', 'role', 'status', 'branch', 'team',
+            'branch_name', 'team_name',
         }
         assert client.get('/api/users/').status_code == status.HTTP_200_OK
 

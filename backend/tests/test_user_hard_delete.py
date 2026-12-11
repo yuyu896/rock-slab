@@ -172,7 +172,6 @@ def test_delete_preserves_inventory_reconciliation_ledger_and_audit_names(
     from apps.inventories.models import InventoryCheck, InventoryItem, InventoryTask
     from apps.reconciliation.models import (
         ReconciliationIssue,
-        ReconciliationIssueHistory,
         ReconciliationTask,
         ReconciliationUploadVersion,
     )
@@ -200,6 +199,7 @@ def test_delete_preserves_inventory_reconciliation_ledger_and_audit_names(
     supplier = Supplier.objects.create(name='硬删除历史供应商')
     recon = ReconciliationTask.objects.create(
         supplier=supplier, period=date(2026, 1, 1), created_by=target,
+        billing_period=date(2026, 1, 1),
         created_by_name=target.name,
     )
     version = ReconciliationUploadVersion.objects.create(
@@ -209,11 +209,6 @@ def test_delete_preserves_inventory_reconciliation_ledger_and_audit_names(
     issue = ReconciliationIssue.objects.create(
         supplier=supplier, issue_key='hard-delete-history', issue_type='system_only',
         first_period=date(2026, 1, 1), last_period=date(2026, 1, 1),
-        handled_by=target, handled_by_name=target.name,
-        closed_by=target, closed_by_name=target.name,
-    )
-    history = ReconciliationIssueHistory.objects.create(
-        issue=issue, user=target, user_name=target.name, new_status='closed',
     )
     actor_log = AuditLog.objects.create(
         user=target, user_name=target.name, user_phone=target.phone,
@@ -243,7 +238,6 @@ def test_delete_preserves_inventory_reconciliation_ledger_and_audit_names(
     recon.refresh_from_db()
     version.refresh_from_db()
     issue.refresh_from_db()
-    history.refresh_from_db()
     actor_log.refresh_from_db()
     other_actor_log.refresh_from_db()
     assert task.created_by_id is None and task.created_by_name == target.name
@@ -253,9 +247,8 @@ def test_delete_preserves_inventory_reconciliation_ledger_and_audit_names(
     assert adjustment.经办人_id is None and adjustment.经办人姓名 == target.name
     assert recon.created_by_id is None and recon.created_by_name == target.name
     assert version.uploaded_by_id is None and version.uploaded_by_name == target.name
-    assert issue.handled_by_id is None and issue.handled_by_name == target.name
-    assert issue.closed_by_id is None and issue.closed_by_name == target.name
-    assert history.user_id is None and history.user_name == target.name
+    assert issue.issue_key == 'hard-delete-history'
+    assert issue.issue_type == 'system_only'
     assert actor_log.user_id is None and actor_log.user_name == target.name
     assert actor_log.user_phone == ''
     assert other_actor_log.user_id == admin_user.pk

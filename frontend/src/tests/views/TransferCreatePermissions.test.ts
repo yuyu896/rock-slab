@@ -60,12 +60,20 @@ const editorStub = {
   }] }),
 }
 
+const datePickerStub = {
+  name: 'ElDatePicker',
+  props: ['modelValue'],
+  emits: ['update:modelValue'],
+  template: '<input type="date" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
+}
+
 function mountCreate() {
   return mount(PurchaseCreate, {
     global: { stubs: {
       TransferLinesEditor: editorStub as any,
       DepartmentSelect: { template: '<div />' },
       BranchSelect: branchSelectStub as any,
+      ElDatePicker: datePickerStub,
     } },
   })
 }

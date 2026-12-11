@@ -15,7 +15,7 @@ vi.mock('@/api/permissions', () => ({
     operation_prerequisites: {
       edit_inventory: ['view_inventory'],
     },
-    page_operations: {
+    pageOperations: {
       dashboard: ['view_dashboard'],
       recovery: ['view_recovery'],
       recovery_ledger: ['view_recovery_ledger'],

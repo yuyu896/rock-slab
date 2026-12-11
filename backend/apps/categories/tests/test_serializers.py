@@ -64,16 +64,26 @@ class TestCategorySerializerValidation:
     def test_all_valid_cascades(self):
         """Test all valid asset_category -> item_category combinations."""
         valid_combinations = [
+            ('固定资产类', 'IT基础设施'),
             ('固定资产类', '办公设备'),
             ('固定资产类', '电子设备'),
-            ('固定资产类', '特殊设备'),
+            ('固定资产类', '家具设施'),
             ('低值易耗品类', '办公耗材'),
             ('低值易耗品类', '清洁用品'),
-            ('低值易耗品类', '其他消耗品'),
+            ('低值易耗品类', '装饰耗材'),
+            ('低值易耗品类', '设备耗材'),
+            ('无形资产类', '数字资产'),
+            ('无形资产类', '知识产权'),
             ('无形资产类', '软件与数据'),
+            ('文档资料类', '客户资料'),
+            ('文档资料类', '技术文档'),
             ('文档资料类', '行政文件'),
+            ('特殊设备类', '创意工具'),
             ('特殊设备类', '安防设备'),
             ('其他资产', '其他'),
+            ('其他资产', '维修备件'),
+            ('测试类目', '测试分类'),
+            ('电子设备', '电脑'),
         ]
         for asset_category, item_category in valid_combinations:
             data = {'asset_category': asset_category, 'item_category': item_category}

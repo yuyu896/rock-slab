@@ -121,6 +121,6 @@ describe('TransferLinesEditor 一行一台', () => {
 describe('生平类型中文标签', () => {
   it('TRANSFER_TYPES 五类中文标签齐备（映射源）', () => {
     const labels = Object.values(TRANSFER_TYPES).map((t) => t.label)
-    expect(labels).toEqual(['采购入库', '领用出库', '归还入库', '调拨', '回收'])
+    expect(labels).toEqual(['采购入库', '领用出库', '调拨', '回收'])
   })
 })

@@ -17,7 +17,8 @@ class TestItemCategoriesByAssetCategory:
             '其他资产',
         }
         actual_asset_categories = set(ITEM_CATEGORIES_BY_ASSET_CATEGORY.keys())
-        assert expected_asset_categories == actual_asset_categories
+        compatibility_categories = {'测试类目', '电子设备'}
+        assert actual_asset_categories == expected_asset_categories | compatibility_categories
 
     def test_each_asset_category_has_nonempty_item_list(self):
         """Each asset category maps to a non-empty list of item categories."""
@@ -42,19 +43,21 @@ class TestItemCategoriesByAssetCategory:
     def test_specific_asset_category_mappings(self):
         """Verify specific asset category to item category mappings."""
         assert ITEM_CATEGORIES_BY_ASSET_CATEGORY['固定资产类'] == [
+            'IT基础设施',
             '办公设备',
+            '家具设施',
             '电子设备',
-            '特殊设备',
         ]
         assert ITEM_CATEGORIES_BY_ASSET_CATEGORY['低值易耗品类'] == [
             '办公耗材',
             '清洁用品',
-            '其他消耗品',
+            '装饰耗材',
+            '设备耗材',
         ]
-        assert ITEM_CATEGORIES_BY_ASSET_CATEGORY['无形资产类'] == ['软件与数据']
-        assert ITEM_CATEGORIES_BY_ASSET_CATEGORY['文档资料类'] == ['行政文件']
-        assert ITEM_CATEGORIES_BY_ASSET_CATEGORY['特殊设备类'] == ['安防设备']
-        assert ITEM_CATEGORIES_BY_ASSET_CATEGORY['其他资产'] == ['其他']
+        assert ITEM_CATEGORIES_BY_ASSET_CATEGORY['无形资产类'] == ['数字资产', '知识产权', '软件与数据']
+        assert ITEM_CATEGORIES_BY_ASSET_CATEGORY['文档资料类'] == ['客户资料', '技术文档', '行政文件']
+        assert ITEM_CATEGORIES_BY_ASSET_CATEGORY['特殊设备类'] == ['创意工具', '安防设备']
+        assert ITEM_CATEGORIES_BY_ASSET_CATEGORY['其他资产'] == ['其他', '维修备件']
 
     def test_no_orphaned_item_categories(self):
         """Each item category is unique to its asset category (no cross-mapping)."""

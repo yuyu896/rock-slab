@@ -20,6 +20,7 @@ class TestBranchSummary:
     def _make_task_version(self, supplier, period=None):
         task = ReconciliationTask.objects.create(
             supplier=supplier, period=period or date(2026, 11, 1),
+            billing_period=period or date(2026, 11, 1),
         )
         version = ReconciliationUploadVersion.objects.create(
             task=task, version_number=1, file='reconciliation/test.xlsx', row_count=0,
@@ -124,6 +125,7 @@ class TestBranchSummary:
         supplier = Supplier.objects.create(name='无版本供应商')
         task = ReconciliationTask.objects.create(
             supplier=supplier, period=date(2026, 11, 1),
+            billing_period=date(2026, 11, 1),
         )
 
         client = _client_for(admin_user)

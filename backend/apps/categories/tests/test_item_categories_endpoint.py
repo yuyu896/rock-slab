@@ -43,7 +43,7 @@ class TestItemCategoriesEndpoint:
 
         assert response.status_code == status.HTTP_200_OK
         assert response.data['asset_category'] == '固定资产类'
-        assert response.data['item_categories'] == ['办公设备', '电子设备', '特殊设备']
+        assert response.data['item_categories'] == ['IT基础设施', '办公设备', '家具设施', '电子设备']
 
     def test_get_item_categories_all_valid_categories(self, api_client, test_user):
         """Test all valid asset categories return correct item categories."""
@@ -51,12 +51,12 @@ class TestItemCategoriesEndpoint:
         url = reverse('category-item-categories')
 
         test_cases = [
-            ('固定资产类', ['办公设备', '电子设备', '特殊设备']),
-            ('低值易耗品类', ['办公耗材', '清洁用品', '其他消耗品']),
-            ('无形资产类', ['软件与数据']),
-            ('文档资料类', ['行政文件']),
-            ('特殊设备类', ['安防设备']),
-            ('其他资产', ['其他']),
+            ('固定资产类', ['IT基础设施', '办公设备', '家具设施', '电子设备']),
+            ('低值易耗品类', ['办公耗材', '清洁用品', '装饰耗材', '设备耗材']),
+            ('无形资产类', ['数字资产', '知识产权', '软件与数据']),
+            ('文档资料类', ['客户资料', '技术文档', '行政文件']),
+            ('特殊设备类', ['创意工具', '安防设备']),
+            ('其他资产', ['其他', '维修备件']),
         ]
 
         for asset_category, expected_items in test_cases:

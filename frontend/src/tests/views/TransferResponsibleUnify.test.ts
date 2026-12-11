@@ -45,7 +45,17 @@ const editorStub = {
 
 function mountPage() {
   return mount(TransferCreate, {
-    global: { stubs: { TransferLinesEditor: editorStub as any, DepartmentSelect: { template: '<div />' }, BranchSelect: branchSelectStub as any } },
+    global: { stubs: {
+      TransferLinesEditor: editorStub as any,
+      DepartmentSelect: { template: '<div />' },
+      BranchSelect: branchSelectStub as any,
+      ElDatePicker: {
+        name: 'ElDatePicker',
+        props: ['modelValue'],
+        emits: ['update:modelValue'],
+        template: '<input type="date" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
+      },
+    } },
   })
 }
 

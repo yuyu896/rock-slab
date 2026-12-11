@@ -48,8 +48,8 @@ class TestCategoryCRUD:
     def test_create_category(self, admin_user):
         client = _client_for(admin_user)
         payload = {
-            'asset_category': '电子设备',
-            'item_category': '笔记本',
+            'asset_category': '固定资产类',
+            'item_category': '电子设备',
             'asset_name': 'MacBook Pro',
             'asset_code': 'MBP-001',
             'unit': '台',
@@ -61,8 +61,8 @@ class TestCategoryCRUD:
     def test_create_duplicate_asset_code_returns_400(self, admin_user, category):
         client = _client_for(admin_user)
         payload = {
-            'asset_category': '电子设备',
-            'item_category': '笔记本',
+            'asset_category': '固定资产类',
+            'item_category': '电子设备',
             'asset_name': 'Duplicate',
             'asset_code': category.asset_code,
             'unit': '台',
@@ -94,8 +94,8 @@ class TestCategoryPermissions:
     def test_staff_cannot_create(self, staff_user):
         client = _client_for(staff_user)
         payload = {
-            'asset_category': '电子设备',
-            'item_category': '笔记本',
+            'asset_category': '固定资产类',
+            'item_category': '电子设备',
             'asset_name': 'StaffTry',
             'asset_code': 'STF-001',
             'unit': '台',
@@ -106,8 +106,8 @@ class TestCategoryPermissions:
     def test_leader_cannot_create(self, leader_user):
         client = _client_for(leader_user)
         payload = {
-            'asset_category': '电子设备',
-            'item_category': '笔记本',
+            'asset_category': '固定资产类',
+            'item_category': '电子设备',
             'asset_name': 'LeaderTry',
             'asset_code': 'LDR-001',
             'unit': '台',
@@ -118,8 +118,8 @@ class TestCategoryPermissions:
     def test_supervisor_can_create(self, supervisor_user):
         client = _client_for(supervisor_user)
         payload = {
-            'asset_category': '电子设备',
-            'item_category': '笔记本',
+            'asset_category': '固定资产类',
+            'item_category': '电子设备',
             'asset_name': 'SupervisorOK',
             'asset_code': 'SUP-001',
             'unit': '台',
@@ -139,8 +139,8 @@ class TestCategoryPermissions:
         client = _client_for(user)
 
         payload = {
-            'asset_category': '电子设备',
-            'item_category': '笔记本',
+            'asset_category': '固定资产类',
+            'item_category': '电子设备',
             'asset_name': '新建名称',
             'asset_code': 'EDIT-ONLY-001',
             'unit': '台',
@@ -172,7 +172,7 @@ class TestCategoryPermissions:
         client = _client_for(user)
 
         response = client.post(CATEGORY_URL, {
-            'asset_category': '电子设备', 'item_category': '笔记本',
+            'asset_category': '固定资产类', 'item_category': '电子设备',
             'asset_name': '旧码不能新增', 'asset_code': 'LEGACY-CATEGORY-001', 'unit': '台',
         }, format='json')
 
@@ -263,16 +263,16 @@ class TestCategoryFiltering:
     def test_filter_by_asset_category(self, admin_user):
         from apps.categories.models import Category
         Category.objects.create(
-            asset_category='电子设备', item_category='手机',
+            asset_category='固定资产类', item_category='电子设备',
             asset_name='iPhone', asset_code='FILT-001', unit='台',
         )
         Category.objects.create(
-            asset_category='办公家具', item_category='桌椅',
+            asset_category='其他资产', item_category='维修备件',
             asset_name='办公桌', asset_code='FILT-002', unit='张',
         )
         client = _client_for(admin_user)
         # Use the Chinese filter parameter name accepted by the filterset
-        resp = client.get(CATEGORY_URL, {'资产类目': '电子设备'})
+        resp = client.get(CATEGORY_URL, {'资产类目': '固定资产类'})
         assert resp.status_code == 200
         data = resp.json()
         assert data['count'] == 1
@@ -281,15 +281,15 @@ class TestCategoryFiltering:
     def test_filter_by_item_category(self, admin_user):
         from apps.categories.models import Category
         Category.objects.create(
-            asset_category='电子设备', item_category='手机',
+            asset_category='固定资产类', item_category='电子设备',
             asset_name='iPhone', asset_code='FITM-001', unit='台',
         )
         Category.objects.create(
-            asset_category='电子设备', item_category='平板',
+            asset_category='固定资产类', item_category='IT基础设施',
             asset_name='iPad', asset_code='FITM-002', unit='台',
         )
         client = _client_for(admin_user)
-        resp = client.get(CATEGORY_URL, {'物品分类': '手机'})
+        resp = client.get(CATEGORY_URL, {'物品分类': '电子设备'})
         assert resp.status_code == 200
         data = resp.json()
         assert data['count'] == 1
@@ -298,11 +298,11 @@ class TestCategoryFiltering:
     def test_filter_by_management_type(self, admin_user):
         from apps.categories.models import Category
         Category.objects.create(
-            asset_category='电子设备', item_category='手机',
+            asset_category='固定资产类', item_category='电子设备',
             asset_name='iPhone', asset_code='FMT-001', unit='台',
         )
         Category.objects.create(
-            asset_category='电子设备', item_category='打印机',
+            asset_category='固定资产类', item_category='IT基础设施',
             asset_name='打印机', asset_code='FMT-002', unit='台',
             management_type='instance',
         )
@@ -319,7 +319,7 @@ class TestCategoryFiltering:
         assert data['count'] == 1
         assert data['results'][0]['资产编号'] == 'FMT-003'
         # 与资产类目组合筛选
-        resp = client.get(CATEGORY_URL, {'管理方式': 'instance', '资产类目': '电子设备'})
+        resp = client.get(CATEGORY_URL, {'管理方式': 'instance', '资产类目': '固定资产类'})
         assert resp.status_code == 200
         data = resp.json()
         assert data['count'] == 1
@@ -368,8 +368,8 @@ class TestCategoryLookup:
 class TestItemDictionary:
     def _payload(self, code, **extra):
         payload = {
-            'asset_category': '电子设备',
-            'item_category': '笔记本',
+            'asset_category': '固定资产类',
+            'item_category': '电子设备',
             'asset_name': f'品目 {code}',
             'asset_code': code,
             'unit': '台',
@@ -484,7 +484,7 @@ class TestManagementTypeSwitchGuard:
         from apps.categories.models import Category
         client = _client_for(admin_user)
         resp = client.post(CATEGORY_URL, {
-            'asset_category': '切换', 'item_category': '办公',
+            'asset_category': '固定资产类', 'item_category': '办公设备',
             'asset_name': '有存量品目', 'asset_code': 'SWITCH-001', 'unit': '件',
         }, format='json')
         cid = resp.data['id']
@@ -504,7 +504,7 @@ class TestManagementTypeSwitchGuard:
         from apps.categories.models import Category
         client = _client_for(admin_user)
         resp = client.post(CATEGORY_URL, {
-            'asset_category': '切换', 'item_category': '办公',
+            'asset_category': '固定资产类', 'item_category': '办公设备',
             'asset_name': '挂实例品目', 'asset_code': 'SWITCH-002', 'unit': '件',
             'management_type': 'instance',
         }, format='json')
@@ -518,7 +518,7 @@ class TestManagementTypeSwitchGuard:
     def test_clean_category_can_switch(self, admin_user):
         client = _client_for(admin_user)
         resp = client.post(CATEGORY_URL, {
-            'asset_category': '切换', 'item_category': '办公',
+            'asset_category': '固定资产类', 'item_category': '办公设备',
             'asset_name': '无存量品目', 'asset_code': 'SWITCH-003', 'unit': '件',
         }, format='json')
         cid = resp.data['id']

@@ -395,6 +395,7 @@ def test_task_list_api_filters_and_paginates(authenticated_client, admin_user):
     for month in ('2026-07-01', '2026-08-01', '2026-09-01'):
         ReconciliationTask.objects.create(
             supplier=supplier, period=month, created_by=admin_user,
+            billing_period=month,
         )
 
     started = perf_counter()
@@ -417,6 +418,7 @@ def test_task_detail_api_filters_and_paginates_comparisons(authenticated_client,
     supplier = Supplier.objects.create(name='明细分页供应商')
     task = ReconciliationTask.objects.create(
         supplier=supplier, period=date(2026, 9, 1), created_by=admin_user,
+        billing_period=date(2026, 9, 1),
     )
     version = ReconciliationUploadVersion.objects.create(
         task=task, version_number=1, file='reconciliation/test.xlsx',
@@ -469,6 +471,7 @@ def test_reconciliation_reads_and_export_are_limited_to_account_branch_scope(
     unrelated_supplier = Supplier.objects.create(name='无可见任务的供应商')
     task = ReconciliationTask.objects.create(
         supplier=supplier, period=date(2026, 9, 1), created_by=admin_user,
+        billing_period=date(2026, 9, 1),
     )
     version = ReconciliationUploadVersion.objects.create(
         task=task, version_number=1, file='reconciliation/scoped.xlsx',
@@ -554,6 +557,7 @@ def test_reconciliation_manage_requires_view_for_all_reads_and_writes(
     supplier = Supplier.objects.create(name='维护权限范围测试供应商')
     task = ReconciliationTask.objects.create(
         supplier=supplier, period=date(2026, 10, 1), created_by=admin_user,
+        billing_period=date(2026, 10, 1),
     )
     version = ReconciliationUploadVersion.objects.create(
         task=task, version_number=1, file='reconciliation/manage-only.xlsx',
@@ -642,6 +646,7 @@ def test_reconciliation_reads_and_writes_require_supplier_view(
     supplier = Supplier.objects.create(name='供应商前置校验')
     task = ReconciliationTask.objects.create(
         supplier=supplier, period=date(2026, 10, 1), created_by=admin_user,
+        billing_period=date(2026, 10, 1),
     )
     issue = ReconciliationIssue.objects.create(
         supplier=supplier, issue_key='supplier-prerequisite-issue',
@@ -664,6 +669,7 @@ def test_reconciliation_scope_blocks_cross_branch_issue_updates_and_task_archive
     supplier = Supplier.objects.create(name='范围写入供应商')
     task = ReconciliationTask.objects.create(
         supplier=supplier, period=date(2026, 9, 1), created_by=admin_user,
+        billing_period=date(2026, 9, 1),
     )
     version = ReconciliationUploadVersion.objects.create(
         task=task, version_number=1, file='reconciliation/mixed-scope.xlsx',
@@ -694,6 +700,7 @@ def test_reconciliation_scope_blocks_cross_branch_issue_updates_and_task_archive
     scoped_supplier = Supplier.objects.create(name='本分公司范围供应商')
     scoped_task = ReconciliationTask.objects.create(
         supplier=scoped_supplier, period=date(2026, 9, 1), created_by=admin_user,
+        billing_period=date(2026, 9, 1),
     )
     scoped_version = ReconciliationUploadVersion.objects.create(
         task=scoped_task, version_number=1, file='reconciliation/in-scope.xlsx',
@@ -741,6 +748,7 @@ def test_reconciliation_import_checks_workbook_and_existing_task_scope(
 
     existing = ReconciliationTask.objects.create(
         supplier=supplier, period=date(2026, 9, 1), created_by=admin_user,
+        billing_period=date(2026, 9, 1),
     )
     version = ReconciliationUploadVersion.objects.create(
         task=existing, version_number=1, file='reconciliation/old-mixed.xlsx',
@@ -795,6 +803,7 @@ def test_task_detail_query_count_stays_bounded_as_comparisons_grow(
     supplier = Supplier.objects.create(name='查询规模供应商')
     task = ReconciliationTask.objects.create(
         supplier=supplier, period=date(2026, 9, 1), created_by=admin_user,
+        billing_period=date(2026, 9, 1),
     )
     version = ReconciliationUploadVersion.objects.create(
         task=task, version_number=1, file='reconciliation/query-scale.xlsx',
@@ -855,6 +864,7 @@ def test_task_list_query_count_stays_bounded_as_history_grows(
             month = (month_index - 1) % 12 + 1
             task = ReconciliationTask.objects.create(
                 supplier=supplier, period=date(year, month, 1), created_by=admin_user,
+                billing_period=date(year, month, 1),
             )
             version = ReconciliationUploadVersion.objects.create(
                 task=task, version_number=1,
@@ -923,6 +933,7 @@ def test_archive_gate_blocks_any_non_matched_comparison(authenticated_client, ad
     supplier = Supplier.objects.create(name='归档门禁供应商')
     task = ReconciliationTask.objects.create(
         supplier=supplier, period=date(2026, 9, 1), created_by=admin_user,
+        billing_period=date(2026, 9, 1),
     )
     version = ReconciliationUploadVersion.objects.create(
         task=task, version_number=1, file='reconciliation/gate.xlsx',
@@ -951,6 +962,7 @@ def test_pending_count_equals_diff_count_without_conclusion_filter(authenticated
     supplier = Supplier.objects.create(name='待处理无结论供应商')
     task = ReconciliationTask.objects.create(
         supplier=supplier, period=date(2026, 9, 1), created_by=admin_user,
+        billing_period=date(2026, 9, 1),
     )
     version = ReconciliationUploadVersion.objects.create(
         task=task, version_number=1, file='reconciliation/pending-raw.xlsx',

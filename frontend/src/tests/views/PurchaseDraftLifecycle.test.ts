@@ -55,6 +55,13 @@ const layoutStub = {
   template: '<div><slot v-if="doc" name="footer" :doc="doc" /></div>',
 }
 
+const datePickerStub = {
+  name: 'ElDatePicker',
+  props: ['modelValue'],
+  emits: ['update:modelValue'],
+  template: '<input type="date" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
+}
+
 async function fillCreateForm(wrapper: any) {
   await wrapper.find('input[type="date"]').setValue('2026-09-22')
   await wrapper.findAll('select.form-select').at(-1)!.setValue('b-1')
@@ -67,7 +74,7 @@ describe('PurchaseCreate 存为草稿', () => {
 
   it('点「存为草稿」以 draft=true 提交', async () => {
     const wrapper = mount(PurchaseCreate, {
-      global: { stubs: { TransferLinesEditor: editorStub as any, DepartmentSelect: { template: '<div />' }, BranchSelect: branchSelectStub as any } },
+      global: { stubs: { TransferLinesEditor: editorStub as any, DepartmentSelect: { template: '<div />' }, BranchSelect: branchSelectStub as any, ElDatePicker: datePickerStub } },
     })
     await flushPromises()
     await fillCreateForm(wrapper as any)
@@ -78,7 +85,7 @@ describe('PurchaseCreate 存为草稿', () => {
 
   it('点「提交审批」不带 draft 标志', async () => {
     const wrapper = mount(PurchaseCreate, {
-      global: { stubs: { TransferLinesEditor: editorStub as any, DepartmentSelect: { template: '<div />' }, BranchSelect: branchSelectStub as any } },
+      global: { stubs: { TransferLinesEditor: editorStub as any, DepartmentSelect: { template: '<div />' }, BranchSelect: branchSelectStub as any, ElDatePicker: datePickerStub } },
     })
     await flushPromises()
     await fillCreateForm(wrapper as any)

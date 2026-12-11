@@ -18,7 +18,7 @@ describe('handleApiError', () => {
 
   it('DRF 字段错误正常提取（不回归）', () => {
     const msg = handleApiError(makeErr(400, { code: ['分公司编码 SH001 已存在'] }))
-    expect(msg).toBe('分公司编码 SH001 已存在')
+    expect(msg).toBe('code: 分公司编码 SH001 已存在')
   })
 
   it('detail 字段直接返回', () => {

@@ -124,7 +124,7 @@ describe('固定资产实例导出透传全部筛选', () => {
     const branchFilter = wrapper.findComponent({ name: 'BranchFilterSelect' })
     await branchFilter.vm.$emit('update:modelValue', ['杭州分公司'])
     const selects = wrapper.findAll('select')
-    await selects[0].setValue('在库')
+    await selects[1].setValue('在库')
     await wrapper.find('input[type="checkbox"]').setValue(true)
     await findButtonByText(wrapper, '导出').trigger('click')
     await flushPromises()

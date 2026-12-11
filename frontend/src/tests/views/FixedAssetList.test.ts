@@ -339,6 +339,7 @@ describe('FixedAssetList 物品图片', () => {
     expect(supplementFixedAsset).toHaveBeenCalledWith('fa-1', {
       序列号: expect.any(String),
       备注: expect.any(String),
+      is_rental: 'pending',
     })
     expect(batchUpdateFixedAssets).toHaveBeenCalledWith(expect.objectContaining({
       ids: ['fa-1'],
@@ -443,7 +444,7 @@ describe('实例更换使用人', () => {
     await flushPromises()
 
     expect(ElMessageBox.confirm).not.toHaveBeenCalled()
-    expect(supplementFixedAsset).toHaveBeenCalledWith('fa-1', { 序列号: '', 备注: '' })
+    expect(supplementFixedAsset).toHaveBeenCalledWith('fa-1', { 序列号: '', 备注: '', is_rental: 'pending' })
     expect(batchUpdateFixedAssets).toHaveBeenCalledOnce()
     expect(changeFixedAssetAssignee).toHaveBeenCalledWith('fa-1', {
       使用人: '李四',
@@ -613,7 +614,9 @@ describe('实例更换使用人', () => {
     await wrapper.findAll('button').find(button => button.text() === '保存')!.trigger('click')
     await flushPromises()
 
-    expect(supplementFixedAsset).toHaveBeenCalledWith('fa-1', { 序列号: 'SN-001', 备注: '旧备注' })
+    expect(supplementFixedAsset).toHaveBeenCalledWith('fa-1', {
+      序列号: 'SN-001', 备注: '旧备注', is_rental: 'pending',
+    })
     expect(batchUpdateFixedAssets).toHaveBeenCalledWith(expect.objectContaining({
       ids: ['fa-1'], 规格: '14 英寸', 供应商: '小熊U租', 采购日期: '2026-01-10',
     }))

@@ -56,7 +56,7 @@ const rows = [
   {
     user: 'user-1', name: '李四', phone: '100', role: 'manager', region: 'r1', branch: 'b1', region_name: '华东', branch_name: '上海分公司',
     scope: { mode: 'custom' as const, nodes: [{ id: 'r1', type: 'region' as const, name: '华东' }] },
-    operations: ['view_purchase', 'create_purchase'], legacy_operations: ['old_purchase_role'],
+    operations: ['view_purchase', 'create_purchase'], legacyOperations: ['old_purchase_role'],
   },
   {
     user: 'admin', name: '系统管理员', phone: '101', role: 'admin', region_name: null, branch_name: null,

@@ -24,6 +24,7 @@ def supplier(db):
 def _make_task_with_version(supplier, admin_user, branch, period=None, row_count=2):
     task = ReconciliationTask.objects.create(
         supplier=supplier, period=period or date(2026, 11, 1),
+        billing_period=period or date(2026, 11, 1),
         created_by=admin_user, created_by_name=admin_user.name,
     )
     version = ReconciliationUploadVersion.objects.create(
@@ -73,6 +74,7 @@ class TestRematch:
     def test_rematch_archived_rejected(self, admin_user, branch, supplier):
         task = ReconciliationTask.objects.create(
             supplier=supplier, period=date(2026, 11, 1),
+            billing_period=date(2026, 11, 1),
             status=ReconciliationTask.STATUS_ARCHIVED,
             created_by=admin_user, created_by_name=admin_user.name,
         )
@@ -88,6 +90,7 @@ class TestRematch:
     def test_rematch_permission(self, staff_user, branch, supplier):
         task = ReconciliationTask.objects.create(
             supplier=supplier, period=date(2026, 11, 1),
+            billing_period=date(2026, 11, 1),
         )
         client = _client_for(staff_user)
         response = client.post(f'/api/reconciliation/tasks/{task.pk}/rematch')

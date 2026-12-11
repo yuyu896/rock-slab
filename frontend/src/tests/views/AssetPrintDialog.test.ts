@@ -25,6 +25,18 @@ const assets = [
 
 let appShell: HTMLDivElement
 
+async function settleRender() {
+  await new Promise(resolve => setTimeout(resolve, 20))
+  await flushPromises()
+}
+
+async function waitForExport() {
+  await vi.waitFor(() => {
+    expect(document.querySelector('.export-loading-overlay')).toBeNull()
+  }, { timeout: 3000 })
+  await flushPromises()
+}
+
 async function mountInAppShell(props: Record<string, unknown> = {}) {
   appShell = document.createElement('div')
   appShell.id = 'app'
@@ -60,7 +72,7 @@ describe('AssetPrintDialog 标签规范 V1', () => {
   it('QR 编码内部编号（ECC M），每签一个二维码容器', async () => {
     const wrapper = await mountInAppShell({ visible: false })
     await wrapper.setProps({ visible: true })
-    await flushPromises()
+    await settleRender()
     expect(toStringMock).toHaveBeenCalledTimes(2)
     expect(toStringMock).toHaveBeenCalledWith('A-a00008-BJ001-1', {
       type: 'svg', errorCorrectionLevel: 'M', margin: 0,
@@ -75,7 +87,7 @@ describe('AssetPrintDialog 标签规范 V1', () => {
     toStringMock.mockRejectedValue(new Error('qrcode module broken'))
     const wrapper = await mountInAppShell({ visible: false })
     await wrapper.setProps({ visible: true })
-    await flushPromises()
+    await settleRender()
     const fallbacks = document.querySelectorAll('.qr-box .qr-fallback')
     expect(fallbacks).toHaveLength(2)
     expect(fallbacks[0].textContent).toContain('QR 生成失败')
@@ -160,13 +172,13 @@ describe('AssetPrintDialog 标签规范 V1', () => {
     try {
       const wrapper = await mountInAppShell({ visible: false })
       await wrapper.setProps({ visible: true })
-      await flushPromises()
+      await settleRender()
       const line = document.querySelector('.print-label .label-name') as HTMLElement
       expect(line.style.fontSize).not.toBe('')
 
       const a4Btn = [...document.querySelectorAll<HTMLButtonElement>('.paper-switch button')].find(b => b.textContent === 'A4 三列')!
       a4Btn.click()
-      await flushPromises()
+      await settleRender()
       expect(document.querySelector('.modal-content')!.classList.contains('paper-a4')).toBe(true)
       document.querySelectorAll<HTMLElement>('.print-label .fit').forEach(el => {
         expect(el.style.fontSize).toBe('')
@@ -274,7 +286,7 @@ describe('AssetPrintDialog 导出图片（第二通道）', () => {
     const exportBtn = [...document.querySelectorAll<HTMLButtonElement>('.modal-footer button')]
       .find(b => b.textContent === '导出图片')!
     await exportBtn.click()
-    await flushPromises()
+    await waitForExport()
 
     expect(renderLabelDataUrlMock).toHaveBeenCalledTimes(2)
     expect(renderLabelDataUrlMock).toHaveBeenCalledWith(expect.objectContaining({ 内部编号: 'A-a00008-BJ001-1' }))
@@ -294,7 +306,7 @@ describe('AssetPrintDialog 导出图片（第二通道）', () => {
     const exportBtn = [...document.querySelectorAll<HTMLButtonElement>('.modal-footer button')]
       .find(b => b.textContent === '导出图片')!
     await exportBtn.click()
-    await flushPromises()
+    await waitForExport()
     const first = [...document.querySelectorAll<HTMLButtonElement>('.export-item button')][0]
     await first.click()
     expect(clickSpy).toHaveBeenCalledTimes(1)
@@ -305,18 +317,17 @@ describe('AssetPrintDialog 导出图片（第二通道）', () => {
   })
 
   it('「全部下载」逐张触发、「返回打印」回到打印预览', async () => {
-    vi.useFakeTimers()
     const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
     const wrapper = await mountDialog()
     const exportBtn = [...document.querySelectorAll<HTMLButtonElement>('.modal-footer button')]
       .find(b => b.textContent === '导出图片')!
     await exportBtn.click()
-    await flushPromises()
+    await waitForExport()
 
     const allBtn = [...document.querySelectorAll<HTMLButtonElement>('.modal-footer button')]
       .find(b => b.textContent === '全部下载')!
     await allBtn.click()
-    vi.advanceTimersByTime(1000)
+    await new Promise(resolve => setTimeout(resolve, 250))
     expect(clickSpy).toHaveBeenCalledTimes(2)
 
     const backBtn = [...document.querySelectorAll<HTMLButtonElement>('.modal-footer button')]
@@ -326,7 +337,6 @@ describe('AssetPrintDialog 导出图片（第二通道）', () => {
     expect(document.querySelector('.export-view')).toBeNull()
     expect(document.getElementById('print-area')).toBeTruthy()
     clickSpy.mockRestore()
-    vi.useRealTimers()
     wrapper.unmount()
   })
 
@@ -337,7 +347,7 @@ describe('AssetPrintDialog 导出图片（第二通道）', () => {
     const exportBtn = [...document.querySelectorAll<HTMLButtonElement>('.modal-footer button')]
       .find(b => b.textContent === '导出图片')!
     await exportBtn.click()
-    await flushPromises()
+    await waitForExport()
 
     expect(document.querySelector('.export-view')).toBeTruthy()
     const errBox = document.querySelector('.export-error')!
@@ -348,7 +358,7 @@ describe('AssetPrintDialog 导出图片（第二通道）', () => {
     const retryBtn = [...document.querySelectorAll<HTMLButtonElement>('.export-error button')]
       .find(b => b.textContent === '重试')!
     await retryBtn.click()
-    await flushPromises()
+    await waitForExport()
     expect(document.querySelector('.export-error')).toBeNull()
     expect(document.querySelectorAll('.export-item img')).toHaveLength(2)
     errSpy.mockRestore()
@@ -365,7 +375,7 @@ describe('AssetPrintDialog 导出图片（第二通道）', () => {
     const exportBtn = [...document.querySelectorAll<HTMLButtonElement>('.modal-footer button')]
       .find(b => b.textContent === '导出图片')!
     await exportBtn.click()
-    await flushPromises()
+    await waitForExport()
     expect(document.querySelectorAll('.export-item img')).toHaveLength(2)
     expect(warnSpy.mock.calls.some(c => String(c[0]).includes('Duplicate keys'))).toBe(false)
     warnSpy.mockRestore()
@@ -377,7 +387,7 @@ describe('AssetPrintDialog 导出图片（第二通道）', () => {
     const exportBtn = [...document.querySelectorAll<HTMLButtonElement>('.modal-footer button')]
       .find(b => b.textContent === '导出图片')!
     await exportBtn.click()
-    await flushPromises()
+    await waitForExport()
     expect(document.querySelector('.export-view')).toBeTruthy()
 
     await wrapper.setProps({ visible: false })
@@ -396,7 +406,8 @@ describe('AssetPrintDialog 导出图片（第二通道）', () => {
     const exportBtn = () => [...document.querySelectorAll<HTMLButtonElement>('.modal-footer button')]
       .find(b => b.textContent === '导出图片')!
     await exportBtn().click()
-    expect(document.querySelector('.export-loading')).toBeTruthy()
+    await vi.waitFor(() => expect(renderLabelDataUrlMock).toHaveBeenCalled(), { timeout: 1000 })
+    expect(document.querySelector('.export-loading-overlay')).toBeTruthy()
 
     await wrapper.setProps({ visible: false })
     await flushPromises()
@@ -408,15 +419,16 @@ describe('AssetPrintDialog 导出图片（第二通道）', () => {
     expect(document.querySelector('.export-view')).toBeNull()
 
     await exportBtn().click()
-    expect(document.querySelector('.export-loading')).toBeTruthy()
+    await vi.waitFor(() => expect(renderLabelDataUrlMock).toHaveBeenCalledTimes(2), { timeout: 1000 })
+    expect(document.querySelector('.export-loading-overlay')).toBeTruthy()
 
     releaseFirst('data:image/png;base64,stale')
     await flushPromises()
-    expect(document.querySelector('.export-loading')).toBeTruthy()
+    expect(document.querySelector('.export-loading-overlay')).toBeTruthy()
     expect(document.querySelectorAll('.export-item img')).toHaveLength(0)
 
     releaseSecond('data:image/png;base64,fresh')
-    await flushPromises()
+    await waitForExport()
     const srcs = [...document.querySelectorAll<HTMLImageElement>('.export-item img')].map(i => i.getAttribute('src'))
     expect(srcs).toHaveLength(2)
     expect(srcs[0]).toBe('data:image/png;base64,fresh')

@@ -410,7 +410,7 @@ class TestCategoryRBAC:
     def test_create_category_staff_forbidden(self, staff_user):
         client = _client_for(staff_user)
         resp = client.post('/api/categories/', {
-            'asset_category': '固定', 'item_category': '办公',
+            'asset_category': '固定资产类', 'item_category': '办公设备',
             'asset_name': '测试', 'asset_code': 'CAT-001', 'unit': '台',
         })
         assert resp.status_code == 403
@@ -418,7 +418,7 @@ class TestCategoryRBAC:
     def test_create_category_leader_forbidden(self, leader_user):
         client = _client_for(leader_user)
         resp = client.post('/api/categories/', {
-            'asset_category': '固定', 'item_category': '办公',
+            'asset_category': '固定资产类', 'item_category': '办公设备',
             'asset_name': '测试', 'asset_code': 'CAT-002', 'unit': '台',
         })
         assert resp.status_code == 403
@@ -427,7 +427,7 @@ class TestCategoryRBAC:
         _grant(supervisor_user, 'create_categories')
         client = _client_for(supervisor_user)
         resp = client.post('/api/categories/', {
-            'asset_category': '固定', 'item_category': '办公',
+            'asset_category': '固定资产类', 'item_category': '办公设备',
             'asset_name': '测试', 'asset_code': 'CAT-003', 'unit': '台',
         })
         assert resp.status_code == 201

@@ -139,14 +139,14 @@
 
 `reconciliation.0005` 已在生产删除对账差异历史表和对应历史字段；`0006` 已完成账期回填并切换唯一约束。这些操作不是本次待执行迁移，数据影响属于当前生产历史。生产也没有旧 `return` 流转记录。本地候选恢复了旧归还 URL 的明确 410 响应，以及内部历史台账重放和报表列；创建端仍无可用归还入口，动作值仍未加入当前模型 choices。
 
-本地候选有 25 个已跟踪文件修改和 62 个未跟踪文件。前端改动依赖未跟踪的 `backend/apps/audit/catalog.py`、`backend/apps/audit/snapshots.py`、`frontend/src/components/AuditLogDetailDrawer.vue` 和 `frontend/src/utils/auditLogFilters.ts`，这些源码必须与调用方一起进入候选。`frontend-audit-dist/` 是本次检查产生的 140 个构建文件，已通过本地 `.git/info/exclude` 排除，目录仍留在磁盘；不要把它加入提交或部署包。`docs/prototypes/supplier-reconciliation-fees/` 是未被应用代码引用的设计原型，当前不纳入应用运行文件。
+原应用候选的 87 个文件已包含在 `edc9ad4`。本轮全量测试修正后，本地有 26 个已跟踪文件修改，全部是测试和此基线文档，没有未跟踪文件。应用源码依赖已在该提交中完整纳入，包括 `backend/apps/audit/catalog.py`、`backend/apps/audit/snapshots.py`、`frontend/src/components/AuditLogDetailDrawer.vue` 和 `frontend/src/utils/auditLogFilters.ts`。`frontend-audit-dist/` 是此前检查产生的 140 个构建文件，已通过本地 `.git/info/exclude` 排除，目录仍留在磁盘；不要把它加入提交或部署包。设计原型 `docs/prototypes/supplier-reconciliation-fees/` 已在原应用提交中作为文档保存，不属于运行时资源。
 
 本地数据库、媒体文件和 `frontend/dist` 是忽略文件，不得通过整目录压缩上传。发布使用 Git 候选和服务器构建流程，避免把本地数据带到生产。
 
 账本检查器当前候选已修正为读取 `categories` 当前迁移记录和 `assets` 历史迁移记录，并按领用审批时间重算。生产只读聚合显示迁移批次含 99 个品目、当前来源 1 条、旧来源 0 条；424 条有效领用明细中 222 条审批时间早于切换时间、202 条晚于切换时间，没有缺失或早于建单时间的审批时间。若记录冲突或审批时间缺失导致重算结果不确定，检查器会列出待核实明细并以退出码 1 阻止部署。已将审核过的检查器源码经标准输入送入生产容器执行，只读核验返回退出码 0、6250 行无差异、6599 笔生效单据；没有写入数据库或落盘源码。开发机没有 Docker，仍未完成隔离 PostgreSQL 数据库演练。
 
-当前验证结果：审计日志后端测试 70 项、账本迁移保护与已停用归还兼容测试 25 项、前端改动相关测试 104 项均通过；前端生产构建、Django `check`、迁移检查、`compileall` 和 `git diff --check` 通过。更新后的全量测试为前端 483 通过、27 失败；后端 1304 通过、48 失败、10 跳过。后端失败全部已分类：17 项使用旧品目映射或级联值，28 项对账夹具未提供新增必填 `billing_period`，1 项组织写入选项仍断言旧字段形状，1 项数据修复测试缺少 `billing_period`，1 项分类 RBAC 测试使用旧分类值，1 项硬删除测试仍引用迁移已删除的 `ReconciliationIssueHistory`。它们均未落在当前候选修改路径中。前端 27 项失败分布在 13 个未由当前候选修改的测试文件；候选相关 11 个测试文件共 104 项通过。全量套件仍未全绿。生产配置下的本地 Django 检查因开发机缺少 `dj_database_url` 未运行；生产 `migrate --plan` 已确认无迁移。生产 `check --deploy` 的 `security.W008` 与反向代理 TLS 终止配置相符，公网 HTTP 已验证会跳转 HTTPS；`security.W009` 是独立的密钥强度问题。
+全量测试夹具和契约已按当前实现更新。当前前端全量测试 510 项全部通过，后端全量测试 1352 项通过、10 项跳过。后端 pytest 仍有两条非失败警告，分别是 `pytest.ini` 中未知 `override_ini` 配置项，以及一个历史测试使用 naive datetime。前端生产构建、Django `check`、迁移检查、`compileall` 和 `git diff --check` 通过。开发机缺少 `dj_database_url`，未能用本地环境运行生产 settings 检查；生产 `migrate --plan` 已确认无迁移。生产 `check --deploy` 的 `security.W008` 与反向代理 TLS 终止配置相符，公网 HTTP 已验证会跳转 HTTPS；`security.W009` 是独立的密钥强度问题。
 
-**当前仍未进入部署阶段。** 候选尚未提交推送，维护窗口尚未安排，生产 `SECRET_KEY` 安全警告仍待单独处理。开发机没有 Docker/PostgreSQL 客户端，因此没有隔离 PostgreSQL 环境；不过本候选没有新增迁移，更新后的账本检查器已在生产 PostgreSQL 上以只读方式通过，故缺少本地隔离环境不构成本次迁移阻断项。全量测试仍有已分类的历史夹具/契约失败，需要由发布审阅明确接受或安排修整。
+**当前部署准备仍有事项待办。** 生产代码提交 `edc9ad4` 已推送到 `origin/main`，但本轮为全量测试修正的测试文件尚未提交。维护窗口尚未安排，生产 `SECRET_KEY` 安全警告仍待处理或由安全负责人明确接受。开发机没有 Docker/PostgreSQL 客户端，因此没有隔离 PostgreSQL 环境；候选无新增迁移，更新后的账本检查器已在生产 PostgreSQL 上只读通过。
 
 # 生产发布基线历史记录（2026-11-04）

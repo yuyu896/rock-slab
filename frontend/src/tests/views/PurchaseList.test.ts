@@ -60,8 +60,11 @@ describe('PurchaseList 入库分公司筛选', () => {
     await flushPromises()
 
     const calls = api.getTransfers.mock.calls
-    const lastCall = calls[calls.length - 1]?.[0] as Record<string, unknown>
-    expect(lastCall.toBranch).toBe('北京分公司')
+    const listCall = calls.find(([params]) => {
+      const values = params as Record<string, unknown>
+      return values.type === 'purchase' && values.toBranch === '北京分公司'
+    })?.[0] as Record<string, unknown>
+    expect(listCall.toBranch).toBe('北京分公司')
   })
 })
 

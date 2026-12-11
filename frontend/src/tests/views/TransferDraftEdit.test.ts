@@ -79,7 +79,7 @@ describe('TransferCreate 草稿编辑', () => {
 
     expect(getBranches).toHaveBeenCalledTimes(2)
     expect(getBranches).toHaveBeenCalledWith({ scope: 'write' })
-    expect(getBranches).toHaveBeenCalledWith()
+    expect(getBranches).toHaveBeenCalledWith({ scope: 'all' })
 
     const responsibleSelect = wrapper.findAll('select.form-select').at(2)!
     expect((responsibleSelect.element as HTMLSelectElement).value).toBe('员工乙')

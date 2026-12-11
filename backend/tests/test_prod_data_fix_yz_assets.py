@@ -131,6 +131,7 @@ def test_apply_deletes_targets_and_preserves_purchase_history(yangzhou, admin_us
     task = ReconciliationTask.objects.create(
         supplier=supplier,
         period=datetime.date(2026, 9, 1),
+        billing_period=datetime.date(2026, 9, 1),
         created_by=admin_user,
     )
     version = ReconciliationUploadVersion.objects.create(

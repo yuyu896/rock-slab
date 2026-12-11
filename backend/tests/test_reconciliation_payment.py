@@ -21,6 +21,7 @@ def supplier(db):
 def _make_task_with_version(supplier, period=None):
     task = ReconciliationTask.objects.create(
         supplier=supplier, period=period or date(2026, 11, 1),
+        billing_period=period or date(2026, 11, 1),
     )
     version = ReconciliationUploadVersion.objects.create(
         task=task, version_number=1, file='reconciliation/test.xlsx', row_count=0,
@@ -208,7 +209,7 @@ class TestPaymentSummary:
         from openpyxl import load_workbook
         wb = load_workbook(BytesIO(response.content))
         ws = wb.active
-        headers = [cell.value for cell in ws[1]]
+        headers = [cell.value for cell in ws[2]]
         assert '序列号' in headers
         assert '分公司' in headers
         assert '本月金额' in headers

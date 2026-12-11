@@ -58,6 +58,13 @@ const branchFilterStub = {
   template: '<div class="stub-branch" />',
 }
 
+const datePickerStub = {
+  name: 'ElDatePicker',
+  props: ['modelValue'],
+  emits: ['update:modelValue'],
+  template: '<input type="date" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
+}
+
 async function clickSubmit(wrapper: any) {
   await wrapper.findAll('button').find((b: any) => b.text() === '确定提交')!.trigger('click')
   await flushPromises()
@@ -68,7 +75,7 @@ describe('经办人统一：领用/调拨创建页预填当前登录人', () => 
 
   it('AssignCreate 预填经办人且提交 payload 携带', async () => {
     const wrapper = mount(AssignCreate, {
-      global: { stubs: { TransferLinesEditor: editorStub as any, BranchSelect: branchSelectStub as any } },
+      global: { stubs: { TransferLinesEditor: editorStub as any, BranchSelect: branchSelectStub as any, ElDatePicker: datePickerStub } },
     })
     await flushPromises()
     const handlerInput = wrapper.find('input[placeholder="默认创建人，选填"]')
@@ -91,7 +98,7 @@ describe('经办人统一：领用/调拨创建页预填当前登录人', () => 
 
   it('TransferCreate 预填经办人且提交 payload 携带', async () => {
     const wrapper = mount(TransferCreate, {
-      global: { stubs: { TransferLinesEditor: editorStub as any, DepartmentSelect: { template: '<div />' }, BranchSelect: branchSelectStub as any } },
+      global: { stubs: { TransferLinesEditor: editorStub as any, DepartmentSelect: { template: '<div />' }, BranchSelect: branchSelectStub as any, ElDatePicker: datePickerStub } },
     })
     await flushPromises()
     const handlerInput = wrapper.find('input[placeholder="默认创建人，选填"]')
