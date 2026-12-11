@@ -125,28 +125,29 @@
 
 | 项目 | 已核实状态 |
 |---|---|
-| 生产代码 | `main` / `f5bd1365dae86b2c56f4af76e9e1c951f0a5c109`；与本地 `HEAD`、`origin/main` 相同 |
+| 生产代码目录 | `main` / `35d20497f0e0f458b4e20a7e32529501e2500597`，与 `origin/main` 同步；运行后端镜像仍对应 `f5bd1365dae86b2c56f4af76e9e1c951f0a5c109` |
+| 实际部署锚点 | `/root/rock-slab/.deployed_commit` 已初始化为 `f5bd1365dae86b2c56f4af76e9e1c951f0a5c109`，与运行镜像创建时间及镜像内代码核对一致 |
 | 生产工作树 | 保留两项未跟踪文件：`delete_instances_prod.py`、`nginx/rock-slab.conf`；不得用 `git clean` 清理 |
 | 数据库迁移 | 全部已应用，包括 `reconciliation.0005-.0006`、`assets.0035`、`transfers.0034`、`permissions.0005`、`inventories.0009`；生产 `migrate --plan` 无待执行项 |
 | 本地候选迁移 | 当前改动没有模型或迁移文件；`makemigrations --check --dry-run` 输出 `No changes detected` |
 | 线上检查 | 公网 HTTPS `/api/health/` 返回 200，HTTP 入口返回 301 到 HTTPS；当前生产账本检查为零差异，6250 行 × 3 列、6598 笔生效单据 |
-| Django 部署检查 | 生产 `check --deploy` 报 `security.W008` 和 `security.W009`。W008 候选修正启用 Django HTTPS 重定向并为本机探针传递 HTTPS 协议头；上线前还必须将生产 `.env` 设为 `SECURE_SSL_REDIRECT=True`，并修正内层 Nginx 的协议头透传。W009 按用户指示暂不处理，本次没有读取或输出密钥内容 |
+| Django 部署检查 | 生产 `check --deploy` 仅报 `security.W009`；按用户指示暂不处理，本次没有读取或输出密钥内容 |
 | 备份 | `/root/backups/rock_slab_20261211_030701.sql.gz` 存在，`gzip -t` 通过；正式发布时仍须由部署流程创建新的部署前备份 |
 | 权限基线 | 生产基线为 `v1`，130 名在职非管理员均有基线分配；只读权限预览仍报告 44 条来源未分类的数据范围记录。当前候选不执行授权或数据范围变更 |
-| 维护窗口 | 项目资料中未见已安排的时间；本次没有连接日历，无法核实外部安排 |
+| 维护窗口 | 尚未安排；本次不执行候选发布 |
 
 生产权限预览另有 32 条与当前组织任命相符的范围记录。来源未分类的记录需要逐项审阅后，才能决定是否保留或删除。不得把该审阅并入普通代码部署，也不得重复应用岗位基线。
 
 `reconciliation.0005` 已在生产删除对账差异历史表和对应历史字段；`0006` 已完成账期回填并切换唯一约束。这些操作不是本次待执行迁移，数据影响属于当前生产历史。生产也没有旧 `return` 流转记录。本地候选恢复了旧归还 URL 的明确 410 响应，以及内部历史台账重放和报表列；创建端仍无可用归还入口，动作值仍未加入当前模型 choices。
 
-原应用候选的 87 个文件已包含在 `edc9ad4`，全量测试修正已由 `337441e` 推送到 `origin/main`。W008 代码修正与导入指纹测试稳定化已由 `0d29293` 推送到 `origin/main`。应用源码依赖已在原提交中完整纳入，包括 `backend/apps/audit/catalog.py`、`backend/apps/audit/snapshots.py`、`frontend/src/components/AuditLogDetailDrawer.vue` 和 `frontend/src/utils/auditLogFilters.ts`。`frontend-audit-dist/` 是此前检查产生的 140 个构建文件，已通过本地 `.git/info/exclude` 排除，目录仍留在磁盘；不要把它加入提交或部署包。设计原型 `docs/prototypes/supplier-reconciliation-fees/` 已在原应用提交中作为文档保存，不属于运行时资源。
+原应用候选的 87 个文件已包含在 `edc9ad4`，全量测试修正已由 `337441e` 推送，W008 修正由 `0d29293` 推送。当前前端缓存版本改动已纳入本轮候选。应用源码依赖已在原提交中完整纳入，包括 `backend/apps/audit/catalog.py`、`backend/apps/audit/snapshots.py`、`frontend/src/components/AuditLogDetailDrawer.vue` 和 `frontend/src/utils/auditLogFilters.ts`。`frontend-audit-dist/` 是此前检查产生的 140 个构建文件，已通过本地 `.git/info/exclude` 排除，目录仍留在磁盘；不要把它加入提交或部署包。设计原型 `docs/prototypes/supplier-reconciliation-fees/` 已在原应用提交中作为文档保存，不属于运行时资源。
 
 本地数据库、媒体文件和 `frontend/dist` 是忽略文件，不得通过整目录压缩上传。发布使用 Git 候选和服务器构建流程，避免把本地数据带到生产。
 
 账本检查器当前候选已修正为读取 `categories` 当前迁移记录和 `assets` 历史迁移记录，并按领用审批时间重算。生产只读聚合显示迁移批次含 99 个品目、当前来源 1 条、旧来源 0 条；424 条有效领用明细中 222 条审批时间早于切换时间、202 条晚于切换时间，没有缺失或早于建单时间的审批时间。若记录冲突或审批时间缺失导致重算结果不确定，检查器会列出待核实明细并以退出码 1 阻止部署。已将审核过的检查器源码经标准输入送入生产容器执行，只读核验返回退出码 0、6250 行无差异、6599 笔生效单据；没有写入数据库或落盘源码。开发机没有 Docker，仍未完成隔离 PostgreSQL 数据库演练。
 
-全量测试夹具和契约已按当前实现更新。当前前端全量测试 510 项全部通过，后端全量测试 1354 项通过、10 项跳过。后端 pytest 仍有两条非失败警告，分别是 `pytest.ini` 中未知 `override_ini` 配置项，以及一个历史测试使用 naive datetime。前端生产构建、Django `check`、迁移检查和先前的 `compileall` 通过。生产 `migrate --plan` 已确认无迁移。线上 HTTP 入口由公网 Nginx 跳转 HTTPS，但内层 Nginx 当前将 `X-Forwarded-Proto` 覆盖为 `http`，因此不能在修正该项前开启 Django HTTPS 重定向。当前工作区已准备 W008 代码修正，尚未提交或部署。W009 是独立的密钥强度问题，按用户指示暂不处理。
+全量测试夹具和契约已按当前实现更新。前端全量测试 510 项通过，后端全量测试 1354 项通过、10 项跳过。后端 pytest 有两条非失败警告，分别是未知 `override_ini` 配置项及历史 naive datetime。生产迁移计划为空，授权检查通过，账本检查为零差异。公网 HTTPS 健康接口返回 200，HTTP 入口返回 301，内层 Nginx 已向 Django 透传可信的 `X-Forwarded-Proto`。生产 `check --deploy` 仅报告 W009，按用户指示暂不处理。
 
-**当前部署准备仍有事项待办。** 全量测试修正 `337441e` 和 W008 代码修正 `0d29293` 已推送到 `origin/main`。生产内层 Nginx 和 `.env` 尚未更改，线上 W008 仍待应用配置修正。维护窗口尚未安排。W009 按用户指示暂不处理。开发机没有 Docker/PostgreSQL 客户端，因此没有隔离 PostgreSQL 环境；候选无新增迁移，更新后的账本检查器已在生产 PostgreSQL 上只读通过。
+**部署准备仍有事项待办。** 运行版本回滚锚点已记录为 `f5bd136`，部署脚本和数据库备份脚本已加固。本轮候选仍需完成本地全量验证及服务器 Docker 镜像构建。服务器当前仅检出候选代码，后端仍运行原镜像。维护窗口尚未安排。W009 按用户指示暂不处理。服务器工作树的 `delete_instances_prod.py` 与 `nginx/rock-slab.conf` 两个未跟踪文件已保留。
 
 # 生产发布基线历史记录（2026-11-04）

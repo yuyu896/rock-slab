@@ -19,19 +19,22 @@ export MOCK_ELAPSED="$TEST_DIR/elapsed"
 export MOCK_PENDING_TIME="$TEST_DIR/pending-time"
 export PRE_DEPLOY_COMMIT="test-deploy-commit"
 export PRE_DEPLOY_BACKUP="/test/deployment-backup.sql.gz"
+export TARGET_COMMIT="test-candidate-commit"
+export DEPLOYED_COMMIT_FILE="$TEST_DIR/deployed-commit"
 
 curl() {
-    local connect_timeout='' request_timeout='' endpoint=''
+    local connect_timeout='' request_timeout='' proto_name='' proto_value='' endpoint=''
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --connect-timeout) connect_timeout="$2"; shift 2 ;;
             --max-time) request_timeout="$2"; shift 2 ;;
+            --header) read -r proto_name proto_value <<< "$2"; shift 2 ;;
             -o|--output|-w|--write-out) shift 2 ;;
             -s|-S|-sS|--silent|--show-error) shift ;;
             *) endpoint="$1"; shift ;;
         esac
     done
-    printf '%s %s %s\n' "$connect_timeout" "$request_timeout" "$endpoint" >> "$MOCK_CALLS"
+    printf '%s %s %s %s %s\n' "$connect_timeout" "$request_timeout" "$proto_name" "$proto_value" "$endpoint" >> "$MOCK_CALLS"
 
     local count response http_code curl_status
     read -r count < "$MOCK_COUNT"
@@ -76,13 +79,14 @@ assert_contains() {
 run_case() {
     local name="$1" expected_exit="$2" expected_calls="$3"
     local expected_http="$4" expected_curl="$5" responses="$6"
-    local output actual_exit calls elapsed connect_timeout request_timeout endpoint last_sleep
+    local output actual_exit calls elapsed connect_timeout request_timeout proto_name proto_value endpoint last_sleep
     export MOCK_REQUEST_DURATION="${7:-0}"
     printf '%s\n' "$responses" > "$MOCK_RESPONSES"
     printf '0\n' > "$MOCK_COUNT"
     printf '0\n' > "$MOCK_PENDING_TIME"
     : > "$MOCK_CALLS"
     : > "$MOCK_SLEEPS"
+    rm -f "$DEPLOYED_COMMIT_FILE"
 
     if output=$(bash -c '
         set -e
@@ -101,6 +105,12 @@ run_case() {
         printf '%s returned %s, expected %s\n%s\n' "$name" "$actual_exit" "$expected_exit" "$output" >&2
         exit 1
     fi
+    if [ "$expected_exit" -eq 0 ]; then
+        read -r deployed_commit < "$DEPLOYED_COMMIT_FILE"
+        test "$deployed_commit" = "$TARGET_COMMIT"
+    else
+        test ! -e "$DEPLOYED_COMMIT_FILE"
+    fi
     read -r calls < "$MOCK_COUNT"
     read -r elapsed < "$MOCK_ELAPSED"
     test "$calls" -ge 1
@@ -109,10 +119,12 @@ run_case() {
     if [ "$expected_calls" -gt 0 ]; then
         test "$calls" -eq "$expected_calls"
     fi
-    while read -r connect_timeout request_timeout endpoint; do
+    while read -r connect_timeout request_timeout proto_name proto_value endpoint; do
         test "$connect_timeout" -eq 3
         test "$request_timeout" -ge 1
         test "$request_timeout" -le 5
+        test "$proto_name" = "X-Forwarded-Proto:"
+        test "$proto_value" = "https"
         test "$endpoint" = "http://localhost:8002/api/health/"
     done < "$MOCK_CALLS"
     assert_contains "$output" "$PRE_DEPLOY_COMMIT"
@@ -137,7 +149,7 @@ run_case() {
         test ! -s "$MOCK_SLEEPS"
     fi
     if [ "$MOCK_REQUEST_DURATION" -gt 0 ]; then
-        read -r connect_timeout request_timeout endpoint < <(tail -n 1 "$MOCK_CALLS")
+        read -r connect_timeout request_timeout proto_name proto_value endpoint < <(tail -n 1 "$MOCK_CALLS")
         read -r last_sleep < <(tail -n 1 "$MOCK_SLEEPS")
         test "$request_timeout" -lt 5
         test "$last_sleep" -lt 5

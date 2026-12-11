@@ -3,6 +3,8 @@ import axios from 'axios'
 import type { ApiError } from '@/types'
 
 const TOKEN_KEY = 'rock_slab_token'
+// Give API requests a fresh cache key after the HTTPS redirect incident.
+const API_CACHE_VERSION = '20261211'
 
 const request = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || '',
@@ -12,8 +14,12 @@ const request = axios.create({
   },
 })
 
-// 请求拦截器：注入 token
+// 请求拦截器：更新 API 缓存键并注入 token
 request.interceptors.request.use((config) => {
+  if (config.url?.startsWith('/api/')) {
+    const separator = config.url.includes('?') ? '&' : '?'
+    config.url += `${separator}_apiVersion=${API_CACHE_VERSION}`
+  }
   const token = localStorage.getItem(TOKEN_KEY)
   if (token) {
     config.headers.Authorization = `Token ${token}`

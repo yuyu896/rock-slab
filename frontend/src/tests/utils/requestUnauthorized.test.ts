@@ -22,6 +22,24 @@ describe('401 响应拦截：登录跳转保留回跳路径', () => {
     })
   })
 
+  it('API 请求追加缓存版本参数并保留已有查询参数', async () => {
+    let requestUrl = ''
+    request.defaults.adapter = ((config: any) => {
+      requestUrl = config.url
+      return Promise.resolve({
+        data: {},
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+        config,
+      })
+    }) as any
+
+    await request.get('/api/assets/?status=active', { params: { page: 2 } })
+
+    expect(requestUrl).toBe('/api/assets/?status=active&_apiVersion=20261211')
+  })
+
   it('普通页面 401 → 跳登录并带 redirect（含 query）', async () => {
     await fire401('/api/assets/')
     expect(window.location.href).toBe('/login?redirect=' + encodeURIComponent('/mobile/scan?task=abc'))

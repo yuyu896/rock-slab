@@ -1,8 +1,9 @@
 #!/bin/bash
-set -e
+set -euo pipefail
 
 PROJECT_DIR="/root/rock-slab"
 cd "$PROJECT_DIR"
+DEPLOYED_COMMIT_FILE="$PROJECT_DIR/.deployed_commit"
 
 # Routine deployments reuse Docker and npm caches. Set FORCE_REBUILD=1 only
 # when dependency layers must be rebuilt from scratch.
@@ -27,30 +28,54 @@ echo "========== 磐盘部署开始 =========="
 
 # 0. 记录部署前锚点（commit SHA）+ 磁盘检查
 CURRENT_COMMIT="$(git rev-parse HEAD)"
-PRE_DEPLOY_COMMIT="${PRE_DEPLOY_COMMIT:-$CURRENT_COMMIT}"
-# Older script versions re-exec without passing a marker after pulling updates.
-if [ "$DEPLOY_REEXEC" != "1" ] && [ "$PRE_DEPLOY_COMMIT" != "$CURRENT_COMMIT" ]; then
-    DEPLOY_REEXEC=1
+if [ -z "${PRE_DEPLOY_COMMIT:-}" ]; then
+    if [ -s "$DEPLOYED_COMMIT_FILE" ]; then
+        PRE_DEPLOY_COMMIT="$(<"$DEPLOYED_COMMIT_FILE")"
+    else
+        echo "错误: 缺少实际部署版本记录 $DEPLOYED_COMMIT_FILE，拒绝开始部署。"
+        exit 1
+    fi
+fi
+if ! PRE_DEPLOY_COMMIT="$(git rev-parse --verify "${PRE_DEPLOY_COMMIT}^{commit}")"; then
+    echo "错误: 实际部署版本不是有效的 Git commit: ${PRE_DEPLOY_COMMIT:-空}"
+    exit 1
 fi
 echo "[0/9] 部署前 commit: $PRE_DEPLOY_COMMIT"
+echo "      部署候选 commit: $CURRENT_COMMIT"
 echo "      磁盘空间:" && df -h / | tail -1
+
+newest_backup() {
+    find /root/backups -maxdepth 1 -type f -name 'rock_slab_*.sql.gz' \
+        -printf '%T@ %p\n' | sort -nr | sed -n '1s/^[^ ]* //p'
+}
+
+validate_backup() {
+    local backup_path="$1"
+    if [ -z "$backup_path" ] || [ ! -s "$backup_path" ]; then
+        echo "错误: 部署前数据库备份不存在或为空: ${backup_path:-未找到}"
+        return 1
+    fi
+    if ! gzip -t -- "$backup_path"; then
+        echo "错误: 部署前数据库备份完整性检查失败: $backup_path"
+        return 1
+    fi
+    return 0
+}
 
 # 1. 部署前即时数据库备份（区别于每日 03:07 自动备份，确保有"部署前那一刻"快照）
 echo "[1/9] 部署前即时数据库备份..."
 if [ "$DEPLOY_REEXEC" = "1" ]; then
-    if [ -z "${PRE_DEPLOY_BACKUP:-}" ]; then
-        PRE_DEPLOY_BACKUP=$(ls -t /root/backups/rock_slab_*.sql.gz | head -1)
-    fi
     if [ -n "${PRE_DEPLOY_BACKUP:-}" ] && [ -f "$PRE_DEPLOY_BACKUP" ]; then
         echo "      Reusing deployment backup: $PRE_DEPLOY_BACKUP"
     else
         /root/backup_db.sh
-        PRE_DEPLOY_BACKUP=$(ls -t /root/backups/rock_slab_*.sql.gz | head -1)
+        PRE_DEPLOY_BACKUP="$(newest_backup)"
     fi
 else
     /root/backup_db.sh
-    PRE_DEPLOY_BACKUP=$(ls -t /root/backups/rock_slab_*.sql.gz | head -1)
+    PRE_DEPLOY_BACKUP="$(newest_backup)"
 fi
+validate_backup "$PRE_DEPLOY_BACKUP"
 echo "      备份文件: $PRE_DEPLOY_BACKUP"
 
 # 2. Pull latest code
@@ -68,6 +93,8 @@ else
         exec env PRE_DEPLOY_COMMIT="$PRE_DEPLOY_COMMIT" PRE_DEPLOY_BACKUP="$PRE_DEPLOY_BACKUP" DEPLOY_REEXEC=1 FORCE_REBUILD="$FORCE_REBUILD" GIT_PULL_TIMEOUT="$GIT_PULL_TIMEOUT" BACKEND_BUILD_TIMEOUT="$BACKEND_BUILD_TIMEOUT" FRONTEND_INSTALL_TIMEOUT="$FRONTEND_INSTALL_TIMEOUT" FRONTEND_BUILD_TIMEOUT="$FRONTEND_BUILD_TIMEOUT" bash "$0" "$@"
         fi
 fi
+TARGET_COMMIT="$(git rev-parse HEAD)"
+echo "      本次部署 commit: $TARGET_COMMIT"
 
 # 3. Install backend dependencies
 echo "[3/9] 安装后端依赖..."
@@ -156,10 +183,20 @@ while true; do
 done
 
 if [ "$DEPLOY_STATUS" -eq 0 ]; then
-    echo ""
-    echo "========== 部署成功 =========="
-    echo "访问地址: https://qhpanpan.top"
-    echo "健康检查: OK"
+    DEPLOYED_COMMIT_TEMP="$DEPLOYED_COMMIT_FILE.tmp.$$"
+    if printf '%s\n' "$TARGET_COMMIT" > "$DEPLOYED_COMMIT_TEMP" \
+        && chmod 600 "$DEPLOYED_COMMIT_TEMP" \
+        && mv -f "$DEPLOYED_COMMIT_TEMP" "$DEPLOYED_COMMIT_FILE"; then
+        echo ""
+        echo "========== 部署成功 =========="
+        echo "访问地址: https://qhpanpan.top"
+        echo "健康检查: OK"
+        echo "已部署 commit: $TARGET_COMMIT"
+    else
+        rm -f "$DEPLOYED_COMMIT_TEMP"
+        echo "错误: 服务健康检查通过，但无法更新实际部署版本记录。"
+        DEPLOY_STATUS=1
+    fi
 else
     echo ""
     echo "========== 部署失败（健康检查未通过）=========="
@@ -171,7 +208,8 @@ echo ""
 echo "========== 回滚锚点（如需回滚请参考）=========="
 echo "部署前 commit : $PRE_DEPLOY_COMMIT"
 echo "部署前备份    : $PRE_DEPLOY_BACKUP"
-echo "代码回滚: git reset --hard $PRE_DEPLOY_COMMIT && docker compose build backend && (cd frontend && npm run build && cd ..) && docker compose up -d --no-build backend && docker exec root-nginx-1 nginx -s reload"
-echo "数据回滚: docker compose stop backend && gunzip -c $PRE_DEPLOY_BACKUP | docker exec -i root-db-1 psql -U rock_slab_user -d rock_slab && git reset --hard $PRE_DEPLOY_COMMIT && docker compose up -d backend"
+echo "代码回滚: git reset --hard $PRE_DEPLOY_COMMIT && git checkout $TARGET_COMMIT -- docker-compose.yml && docker compose build backend && (cd frontend && npm run build && cd ..) && docker compose up -d --no-build backend && git checkout $PRE_DEPLOY_COMMIT -- docker-compose.yml && docker exec root-nginx-1 nginx -s reload"
+echo "代码回滚验收并更新锚点: curl --fail --silent --show-error --output /dev/null --header 'X-Forwarded-Proto: https' http://localhost:8002/api/health/ && printf '%s\n' '$PRE_DEPLOY_COMMIT' > .deployed_commit.tmp && chmod 600 .deployed_commit.tmp && mv -f .deployed_commit.tmp .deployed_commit"
+echo "数据回滚: set -o pipefail && docker compose stop backend && gunzip -c $PRE_DEPLOY_BACKUP | docker exec -i root-db-1 psql -U rock_slab_user -d rock_slab && git reset --hard $PRE_DEPLOY_COMMIT && docker compose up -d backend"
 
 exit "$DEPLOY_STATUS"

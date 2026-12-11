@@ -49,6 +49,7 @@ rock-slab-backend（磐盘后端 Gunicorn，监听 8002，host 网络）
 |----|------|
 | 服务器 SSH | `ssh root@47.97.43.28` |
 | 后端环境变量 | `/root/rock-slab/.env`（SECRET_KEY / DATABASE_URL / REDIS_URL / ALLOWED_HOSTS / PORT=8002 / SECURE_SSL_REDIRECT=True） |
+| 实际部署版本 | `/root/rock-slab/.deployed_commit`，仅在候选后端通过健康检查后更新，用作下次发布的代码回滚锚点 |
 | PostgreSQL 连接 | 见 .env 的 DATABASE_URL（库 rock_slab / 用户 rock_slab_user） |
 
 ## 4. 关键路径
@@ -70,6 +71,8 @@ rock-slab-backend（磐盘后端 Gunicorn，监听 8002，host 网络）
 cd /root/rock-slab
 
 # ===== 发布（先审阅 RELEASE_BASELINE.md 与当前候选）=====
+# .deployed_commit 必须对应当前运行的应用代码。缺少或指向无效 commit 时，deploy.sh 会在备份和构建前中止。
+# deploy.sh 会验证即时备份为非空且 gzip 完整，再继续发布。
 # 仅在 RELEASE_BASELINE.md 的发布门槛完成后，于维护窗口执行。
 # deploy.sh 会先备份数据库，再拉取 origin/main、构建后端、执行 schema migration 和检查、构建前端并重启服务；没有 dry-run 模式。
 # 旧权限码迁移、岗位基线应用及数据范围调整需单独审阅和批准，不由此脚本执行。
