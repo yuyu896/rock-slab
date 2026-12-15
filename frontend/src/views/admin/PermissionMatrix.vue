@@ -3,11 +3,11 @@
     <header class="page-header">
       <div>
         <h1>权限矩阵</h1>
-        <p class="hint">查看全体员工当前生效的业务权限和数据范围。</p>
+        <p class="hint">查看员工当前权限规模和数据范围；逐项授权请使用「权限分配」。</p>
       </div>
     </header>
 
-    <section class="filter-bar" aria-label="筛选实际权限">
+    <section class="filter-bar" aria-label="筛选权限概况">
       <el-input
         v-model="filters.keyword"
         clearable
@@ -22,11 +22,8 @@
       <el-select v-model="filters.branch" clearable filterable placeholder="全部分公司" aria-label="按分公司筛选" @change="applyFilters">
         <el-option v-for="branch in visibleBranches" :key="branch.id" :label="branch.name" :value="branch.id" />
       </el-select>
-      <el-select v-model="filters.module" clearable filterable placeholder="全部模块" aria-label="按权限模块筛选" @change="onModuleChange">
+      <el-select v-model="filters.module" clearable filterable placeholder="全部模块" aria-label="按实际权限模块筛选" @change="applyFilters">
         <el-option v-for="module in modules" :key="module.code" :label="module.label" :value="module.code" />
-      </el-select>
-      <el-select v-model="filters.operation" clearable filterable placeholder="全部操作" aria-label="按具体权限筛选" @change="applyFilters">
-        <el-option v-for="operation in visibleOperations" :key="operation.code" :label="operationOptionLabel(operation)" :value="operation.code" />
       </el-select>
       <el-button type="primary" @click="applyFilters">筛选</el-button>
       <el-button @click="clearFilters">重置</el-button>
@@ -49,7 +46,7 @@
               <th>岗位</th>
               <th>所属组织</th>
               <th>数据范围</th>
-              <th>实际业务权限</th>
+              <th>权限概况</th>
             </tr>
           </thead>
           <tbody>
@@ -65,16 +62,13 @@
                 <template v-if="isAdmin(row)">
                   <span class="builtin-permission">全部业务权限</span>
                 </template>
-                <template v-else-if="!row.operations?.length">
-                  <span class="no-permission">未授予业务权限</span>
-                </template>
                 <template v-else>
-                  <div v-for="group in operationGroups(row)" :key="group.code" class="permission-line">
-                    <strong>{{ group.label }}</strong>
-                    <span>{{ group.labels.join('、') }}</span>
-                  </div>
-                  <span v-if="hasUnknownOperations(row)" class="unknown-permissions">
-                    {{ unknownOperations(row).length }} 项权限不在当前目录
+                  <span v-if="summaryFor(row).permissionCount" class="permission-summary">
+                    {{ summaryFor(row).moduleCount }} 个模块 · {{ summaryFor(row).permissionCount }} 项权限
+                  </span>
+                  <span v-else class="no-permission">未授予业务权限</span>
+                  <span v-if="summaryFor(row).unknownCount" class="unknown-permissions">
+                    目录外权限 {{ summaryFor(row).unknownCount }} 项
                   </span>
                 </template>
                 <span v-if="row.legacyOperations?.length" class="legacy-permissions">
@@ -111,7 +105,7 @@ const branches = ref<PermissionMatrixOrganizationDirectory['branches']>([])
 const loading = ref(false)
 const errorMessage = ref('')
 const requestVersion = ref(0)
-const filters = reactive({ keyword: '', region: '', branch: '', module: '', operation: '' })
+const filters = reactive({ keyword: '', region: '', branch: '', module: '' })
 
 const moduleLabels: Record<string, string> = {
   workbench: '工作台与通知',
@@ -139,11 +133,6 @@ function moduleLabel(operation: PermissionOperation) {
   return '其他权限'
 }
 
-function operationOptionLabel(operation: PermissionOperation) {
-  const label = operation.label?.trim() || operation.code
-  return `${moduleLabel(operation)} · ${label}`
-}
-
 const modules = computed(() => {
   const seen = new Map<string, string>()
   for (const operation of operations.value) {
@@ -152,7 +141,7 @@ const modules = computed(() => {
   }
   return [...seen.entries()].map(([code, label]) => ({ code, label }))
 })
-const visibleOperations = computed(() => operations.value.filter(operation => !filters.module || operation.module === filters.module))
+const operationByCode = computed(() => new Map(operations.value.map(operation => [operation.code, operation])))
 const visibleBranches = computed(() => branches.value.filter(branch => !filters.region || branch.region === filters.region))
 const activeFilterText = computed(() => {
   const parts = [
@@ -160,7 +149,6 @@ const activeFilterText = computed(() => {
     regions.value.find(region => region.id === filters.region)?.name,
     branches.value.find(branch => branch.id === filters.branch)?.name,
     modules.value.find(module => module.code === filters.module)?.label,
-    operations.value.find(operation => operation.code === filters.operation)?.label,
   ].filter(Boolean)
   return parts.join(' / ')
 })
@@ -190,27 +178,34 @@ function scopeText(row: EffectivePermissionRow) {
   return '跟随员工归属'
 }
 
-function operationGroups(row: EffectivePermissionRow) {
-  const codes = isAdmin(row) ? operations.value.map(operation => operation.code) : row.operations || []
-  const grouped = new Map<string, { code: string; label: string; labels: string[] }>()
-  for (const code of codes) {
-    const operation = operations.value.find(item => item.code === code)
-    if (!operation) continue
-    const moduleCode = operation.module?.trim() || 'other'
-    const group = grouped.get(moduleCode) || { code: moduleCode, label: moduleLabel(operation), labels: [] }
-    group.labels.push(operation.label?.trim() || operation.code)
-    grouped.set(moduleCode, group)
+function permissionSummary(row: EffectivePermissionRow) {
+  const knownOperations = new Set<string>()
+  const moduleCodes = new Set<string>()
+  const unknownOperations = new Set<string>()
+
+  for (const code of row.operations || []) {
+    const operation = operationByCode.value.get(code)
+    if (!operation) {
+      unknownOperations.add(code)
+      continue
+    }
+    knownOperations.add(code)
+    moduleCodes.add(operation.module?.trim() || 'other')
   }
-  return [...grouped.values()]
+
+  return {
+    permissionCount: knownOperations.size,
+    moduleCount: moduleCodes.size,
+    unknownCount: unknownOperations.size,
+  }
 }
 
-function unknownOperations(row: EffectivePermissionRow) {
-  const known = new Set(operations.value.map(operation => operation.code))
-  return (row.operations || []).filter(code => !known.has(code))
-}
+const rowPermissionSummaries = computed(() => new Map(
+  rows.value.map(row => [row.user || row.id || row.phone, permissionSummary(row)]),
+))
 
-function hasUnknownOperations(row: EffectivePermissionRow) {
-  return unknownOperations(row).length > 0
+function summaryFor(row: EffectivePermissionRow) {
+  return rowPermissionSummaries.value.get(row.user || row.id || row.phone)!
 }
 
 async function fetchRows(params: EffectivePermissionFilters = {}) {
@@ -238,7 +233,6 @@ function filterParams(): EffectivePermissionFilters {
     region: filters.region || undefined,
     branch: filters.branch || undefined,
     module: filters.module || undefined,
-    operation: filters.operation || undefined,
   }
 }
 
@@ -251,17 +245,11 @@ function onRegionChange() {
   applyFilters()
 }
 
-function onModuleChange() {
-  if (filters.operation && !visibleOperations.value.some(operation => operation.code === filters.operation)) filters.operation = ''
-  applyFilters()
-}
-
 function clearFilters() {
   filters.keyword = ''
   filters.region = ''
   filters.branch = ''
   filters.module = ''
-  filters.operation = ''
   applyFilters()
 }
 
@@ -284,7 +272,7 @@ onMounted(async () => {
 .page-header { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; width: 100%; max-width: 1500px; margin: 0 auto var(--space-4); flex-shrink: 0; }
 .page-header h1 { margin: 0; color: var(--color-text-primary); font-size: var(--text-2xl); font-weight: 700; }
 .hint { margin: var(--space-2) 0 0; color: var(--color-text-secondary); font-size: var(--text-sm); line-height: 1.5; }
-.filter-bar { display: grid; grid-template-columns: minmax(180px, 1.3fr) repeat(4, minmax(140px, 1fr)) auto auto; gap: 9px; width: 100%; max-width: 1500px; margin: 0 auto 12px; padding: 13px; background: var(--color-bg-card); border: 1px solid var(--color-border); border-radius: 8px; }
+.filter-bar { display: grid; grid-template-columns: minmax(180px, 1.3fr) repeat(3, minmax(140px, 1fr)) auto auto; gap: 9px; width: 100%; max-width: 1500px; margin: 0 auto 12px; padding: 13px; background: var(--color-bg-card); border: 1px solid var(--color-border); border-radius: 8px; }
 .filter-bar :deep(.el-select) { min-width: 0; }
 .result-heading { display: flex; justify-content: space-between; gap: 14px; width: 100%; max-width: 1500px; margin: 0 auto 9px; color: var(--color-text-secondary); font-size: var(--text-sm); }
 .table-shell { width: 100%; max-width: 1500px; min-height: 0; flex: 1; margin: 0 auto; overflow: hidden; background: var(--color-bg-card); border: 1px solid var(--color-border); border-radius: 8px; }
@@ -300,10 +288,8 @@ onMounted(async () => {
 .employee-cell strong { font-weight: 600; }
 .employee-cell span { color: var(--color-text-tertiary); font-size: var(--text-xs); }
 .scope-summary { display: inline-block; max-width: 260px; white-space: normal; line-height: 1.5; }
-.permissions-cell { min-width: 320px; max-width: 680px; }
-.permission-line { display: grid; grid-template-columns: 105px minmax(0, 1fr); gap: 8px; padding: 3px 0; line-height: 1.5; }
-.permission-line strong { color: var(--color-text-secondary); font-weight: 500; }
-.permission-line span { overflow-wrap: anywhere; }
+.permissions-cell { min-width: 220px; max-width: 460px; }
+.permission-summary { white-space: nowrap; }
 .builtin-permission { display: inline-block; padding: 4px 8px; color: var(--color-primary-700); background: var(--color-primary-50); border-radius: 4px; }
 .no-permission, .unknown-permissions { color: var(--color-text-tertiary); }
 .unknown-permissions { display: block; margin-top: 4px; font-size: var(--text-xs); }

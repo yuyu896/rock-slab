@@ -68,7 +68,6 @@ export interface EffectivePermissionFilters {
   keyword?: string
   region?: string
   branch?: string
-  operation?: string
   module?: string
 }
 

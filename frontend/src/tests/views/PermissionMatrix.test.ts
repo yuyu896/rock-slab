@@ -56,7 +56,8 @@ const rows = [
   {
     user: 'user-1', name: '李四', phone: '100', role: 'manager', region: 'r1', branch: 'b1', region_name: '华东', branch_name: '上海分公司',
     scope: { mode: 'custom' as const, nodes: [{ id: 'r1', type: 'region' as const, name: '华东' }] },
-    operations: ['view_purchase', 'create_purchase'], legacyOperations: ['old_purchase_role'],
+    operations: ['view_purchase', 'create_purchase', 'create_purchase', 'view_transfer', 'unknown_purchase'],
+    legacyOperations: ['old_purchase_role'],
   },
   {
     user: 'admin', name: '系统管理员', phone: '101', role: 'admin', region_name: null, branch_name: null,
@@ -82,6 +83,7 @@ beforeEach(() => {
   api.getOperationCatalog.mockResolvedValue({ data: [
     { code: 'view_purchase', label: '查看采购入库', module: 'purchase', module_label: '采购入库' },
     { code: 'create_purchase', label: '创建采购入库', module: 'purchase', module_label: '采购入库' },
+    { code: 'view_transfer', label: '查看调拨', module: 'transfer', module_label: '调拨' },
   ] })
   api.getPermissionMatrixOrganizations.mockResolvedValue({ data: {
     regions: [{ id: 'r1', name: '华东' }, { id: 'r2', name: '华南' }],
@@ -94,12 +96,15 @@ beforeEach(() => {
 })
 
 describe('PermissionMatrix', () => {
-  it('展示员工当前实际权限和范围，系统管理员标记为内置全权', async () => {
+  it('展示员工权限规模摘要和范围，保留目录外与旧权限提示及管理员全权标记', async () => {
     const wrapper = mountPage()
     await flushPromises()
 
     expect(wrapper.find('.page-links').exists()).toBe(false)
-    expect(wrapper.text()).toContain('查看采购入库、创建采购入库')
+    expect(wrapper.text()).toContain('2 个模块 · 3 项权限')
+    expect(wrapper.text()).not.toContain('查看采购入库')
+    expect(wrapper.text()).not.toContain('创建采购入库')
+    expect(wrapper.text()).toContain('目录外权限 1 项')
     expect(wrapper.text()).toContain('华东')
     expect(wrapper.text()).toContain('1 项旧权限待迁移')
     expect(wrapper.text()).toContain('全部业务权限')
@@ -121,7 +126,7 @@ describe('PermissionMatrix', () => {
     wrapper.unmount()
   })
 
-  it('模块筛选和操作筛选显示简体中文名称且不出现 undefined', async () => {
+  it('只展示模块筛选，目录名称使用简体中文且不出现 undefined', async () => {
     api.getOperationCatalog.mockResolvedValue({ data: [
       { code: 'view_purchase', label: '查看采购入库', module: 'purchase', module_label: 'purchase' },
       { code: 'create_purchase', label: '创建采购入库', module: 'purchase' },
@@ -132,22 +137,35 @@ describe('PermissionMatrix', () => {
     const selects = wrapper.findAll('select')
     expect(selects[2].text()).toContain('采购入库')
     expect(selects[2].text()).not.toContain('purchase')
-    expect(selects[3].text()).toContain('采购入库 · 查看采购入库')
-    expect(selects[3].text()).not.toContain('undefined')
+    expect(selects).toHaveLength(3)
     expect(wrapper.text()).not.toContain('undefined')
     wrapper.unmount()
   })
 
-  it('提交姓名、组织、模块与操作筛选条件', async () => {
+  it('提交姓名、组织和实际权限模块筛选条件', async () => {
     const wrapper = mountPage()
     await flushPromises()
     await wrapper.find('.filter-bar input').setValue('李四')
+    await wrapper.findAll('select')[2].setValue('purchase')
     await wrapper.find('.filter-bar button').trigger('click')
     await flushPromises()
 
     expect(api.getEffectivePermissions).toHaveBeenLastCalledWith({
-      keyword: '李四', region: undefined, branch: undefined, module: undefined, operation: undefined,
+      keyword: '李四', region: undefined, branch: undefined, module: 'purchase',
     })
+    wrapper.unmount()
+  })
+
+  it('没有已知权限时显示无权限状态，目录外权限仍单独提示', async () => {
+    api.getEffectivePermissions.mockResolvedValue({ data: [{
+      user: 'user-empty', name: '无业务权限员工', phone: '102', role: 'staff',
+      operations: ['unknown_code'], legacyOperations: [],
+    }] })
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('未授予业务权限')
+    expect(wrapper.text()).toContain('目录外权限 1 项')
     wrapper.unmount()
   })
 })
