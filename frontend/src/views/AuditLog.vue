@@ -10,7 +10,7 @@ import type {
 } from '@/api/audit'
 import type { PaginatedResponse } from '@/types'
 import {
-  auditLogListParams, defaultAuditLogFilters, encodeAuditLogQuery, parseAuditLogQuery, validateAuditLogDates,
+  auditLogListParams, createDefaultAuditLogFilters, encodeAuditLogQuery, parseAuditLogQuery, validateAuditLogDates,
 } from '@/utils/auditLogFilters'
 import type { AuditLogFilters, AuditLogQuery } from '@/utils/auditLogFilters'
 import BasePagination from '@/components/BasePagination.vue'
@@ -47,7 +47,7 @@ let pendingPaginationFocus: ReturnType<InstanceType<typeof BasePagination>['focu
 const route = useRoute()
 const router = useRouter()
 const auditRoute = route.matched.at(-1)
-const appliedQuery = shallowRef(parseAuditLogQuery(route.query))
+const appliedQuery = shallowRef(parseAuditLogQuery(route.query, createDefaultAuditLogFilters()))
 const filters = ref({ ...appliedQuery.value.filters })
 const invalidDateFields = ref<DateField[]>([])
 const dateControlsVersion = ref(0)
@@ -205,7 +205,7 @@ function applyQuery(query: AuditLogQuery, syncUrl: boolean) {
 
 watch(() => route.query, query => {
   if (route.matched.at(-1) !== auditRoute) return
-  const restored = parseAuditLogQuery(query)
+  const restored = parseAuditLogQuery(query, createDefaultAuditLogFilters())
   if (stringifyQuery(encodeAuditLogQuery(restored)) === stringifyQuery(encodeAuditLogQuery(appliedQuery.value))) return
   pendingPaginationFocus = undefined
   restoreFilters(restored.filters)
@@ -427,9 +427,10 @@ function handleSearch() {
 }
 
 function handleReset() {
-  restoreFilters(defaultAuditLogFilters)
+  const defaults = createDefaultAuditLogFilters()
+  restoreFilters(defaults)
   pendingPaginationFocus = undefined
-  applyQuery({ filters: { ...defaultAuditLogFilters }, page: 1, pageSize: appliedQuery.value.pageSize }, true)
+  applyQuery({ filters: defaults, page: 1, pageSize: appliedQuery.value.pageSize }, true)
 }
 
 function handlePageChange(newPage: number, newPageSize: number) {
@@ -489,6 +490,10 @@ onMounted(() => {
     updatePaginationLayout(page.clientWidth)
     layoutObserver = new ResizeObserver(([entry]) => updatePaginationLayout(entry.contentRect.width))
     layoutObserver.observe(page)
+  }
+  const canonicalQuery = encodeAuditLogQuery(appliedQuery.value)
+  if (stringifyQuery(canonicalQuery) !== stringifyQuery(route.query)) {
+    void router.replace({ query: canonicalQuery })
   }
   void fetchLogs(auditLogListParams(appliedQuery.value))
   void fetchTrendStats()
@@ -558,60 +563,92 @@ onBeforeUnmount(() => {
         </div>
       </section>
 
-      <section class="stats-card" aria-labelledby="audit-action-stats-title">
-        <h4 id="audit-action-stats-title">操作类型分布（全部日志）</h4>
+      <section class="stats-card distribution-card" aria-labelledby="audit-action-stats-title">
+        <h4 id="audit-action-stats-title">操作类型分布（近 7 天）</h4>
         <p v-if="actionStatsStatus === 'loading'" class="stats-feedback" role="status">正在加载操作类型分布</p>
         <div v-else-if="actionStatsStatus === 'error'" class="stats-feedback" role="alert">
           <span>操作类型分布暂时无法加载。</span>
           <button type="button" class="stats-retry" @click="fetchActionStats">重试操作类型分布</button>
         </div>
-        <div v-else-if="actionStats.length === 0" class="stats-empty" role="status">暂无操作类型统计</div>
-        <table v-else class="distribution-table" aria-label="操作类型及次数">
-          <thead>
-            <tr>
-              <th scope="col">操作类型</th>
-              <th scope="col">次数</th>
-              <th scope="col">操作类型</th>
-              <th scope="col">次数</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="(row, index) in pairStats(actionStats, 8)" :key="index">
-              <td>{{ getActionLabel(row[0].action) }}</td>
-              <td>{{ row[0].count }}</td>
-              <td>{{ row[1] ? getActionLabel(row[1].action) : '' }}</td>
-              <td>{{ row[1]?.count ?? '' }}</td>
-            </tr>
-          </tbody>
-        </table>
+        <div v-else-if="actionStats.length === 0" class="stats-empty" role="status">近 7 天暂无操作类型统计</div>
+        <div v-else class="distribution-tables">
+          <table class="distribution-table distribution-table-paired" aria-label="操作类型及次数（宽屏）">
+            <thead>
+              <tr>
+                <th scope="col">操作类型</th>
+                <th scope="col">次数</th>
+                <th scope="col">操作类型</th>
+                <th scope="col">次数</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(row, index) in pairStats(actionStats, 8)" :key="index">
+                <td>{{ getActionLabel(row[0].action) }}</td>
+                <td>{{ row[0].count }}</td>
+                <td>{{ row[1] ? getActionLabel(row[1].action) : '' }}</td>
+                <td>{{ row[1]?.count ?? '' }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <table class="distribution-table distribution-table-stacked" aria-label="操作类型及次数（窄屏）">
+            <thead>
+              <tr>
+                <th scope="col">操作类型</th>
+                <th scope="col">次数</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="stat in actionStats.slice(0, 8)" :key="stat.action">
+                <td>{{ getActionLabel(stat.action) }}</td>
+                <td>{{ stat.count }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </section>
 
-      <section class="stats-card" aria-labelledby="audit-resource-stats-title">
-        <h4 id="audit-resource-stats-title">资源类型分布（全部日志）</h4>
+      <section class="stats-card distribution-card" aria-labelledby="audit-resource-stats-title">
+        <h4 id="audit-resource-stats-title">资源类型分布（近 7 天）</h4>
         <p v-if="resourceStatsStatus === 'loading'" class="stats-feedback" role="status">正在加载资源类型分布</p>
         <div v-else-if="resourceStatsStatus === 'error'" class="stats-feedback" role="alert">
           <span>资源类型分布暂时无法加载。</span>
           <button type="button" class="stats-retry" @click="fetchResourceStats">重试资源类型分布</button>
         </div>
-        <div v-else-if="resourceStats.length === 0" class="stats-empty" role="status">暂无资源类型统计</div>
-        <table v-else class="distribution-table" aria-label="资源类型及数量">
-          <thead>
-            <tr>
-              <th scope="col">资源类型</th>
-              <th scope="col">数量</th>
-              <th scope="col">资源类型</th>
-              <th scope="col">数量</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="(row, index) in pairStats(resourceStats, 6)" :key="index">
-              <td>{{ getResourceLabel(row[0].resourceType) }}</td>
-              <td>{{ row[0].count }}</td>
-              <td>{{ row[1] ? getResourceLabel(row[1].resourceType) : '' }}</td>
-              <td>{{ row[1]?.count ?? '' }}</td>
-            </tr>
-          </tbody>
-        </table>
+        <div v-else-if="resourceStats.length === 0" class="stats-empty" role="status">近 7 天暂无资源类型统计</div>
+        <div v-else class="distribution-tables">
+          <table class="distribution-table distribution-table-paired" aria-label="资源类型及数量（宽屏）">
+            <thead>
+              <tr>
+                <th scope="col">资源类型</th>
+                <th scope="col">数量</th>
+                <th scope="col">资源类型</th>
+                <th scope="col">数量</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(row, index) in pairStats(resourceStats, 6)" :key="index">
+                <td>{{ getResourceLabel(row[0].resourceType) }}</td>
+                <td>{{ row[0].count }}</td>
+                <td>{{ row[1] ? getResourceLabel(row[1].resourceType) : '' }}</td>
+                <td>{{ row[1]?.count ?? '' }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <table class="distribution-table distribution-table-stacked" aria-label="资源类型及数量（窄屏）">
+            <thead>
+              <tr>
+                <th scope="col">资源类型</th>
+                <th scope="col">数量</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="stat in resourceStats.slice(0, 6)" :key="stat.resourceType">
+                <td>{{ getResourceLabel(stat.resourceType) }}</td>
+                <td>{{ stat.count }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </section>
     </div>
 
@@ -975,13 +1012,21 @@ onBeforeUnmount(() => {
   }
 }
 
+.distribution-card {
+  container: audit-distribution / inline-size;
+}
+
+.distribution-table-stacked {
+  display: none;
+}
+
 .distribution-table {
   width: 100%;
   border: 1px solid var(--color-border);
   border-collapse: separate;
   border-spacing: 0;
   border-radius: 8px;
-  table-layout: fixed;
+  table-layout: auto;
   overflow: hidden;
   font-size: var(--text-sm);
 }
@@ -1004,29 +1049,39 @@ onBeforeUnmount(() => {
 
 .distribution-table :is(th, td):nth-child(1),
 .distribution-table :is(th, td):nth-child(3) {
-  width: 38%;
+  width: 50%;
 }
 
 .distribution-table :is(th, td):nth-child(2),
 .distribution-table :is(th, td):nth-child(4) {
-  width: 12%;
+  width: 1%;
+  min-width: calc(7ch + var(--space-3) * 2);
+  white-space: nowrap;
+  overflow-wrap: normal;
   font-variant-numeric: tabular-nums;
 }
 
-@container (max-width: 420px) {
-  .distribution-table th,
-  .distribution-table td {
-    padding-inline: var(--space-1);
+@container audit-distribution (max-width: 420px) {
+  .distribution-table-paired {
+    display: none;
   }
 
-  .distribution-table :is(th, td):nth-child(2),
-  .distribution-table :is(th, td):nth-child(4) {
-    width: 18%;
+  .distribution-table-stacked {
+    display: table;
   }
 
-  .distribution-table :is(th, td):nth-child(1),
-  .distribution-table :is(th, td):nth-child(3) {
-    width: 32%;
+  .distribution-table-stacked :is(th, td):first-child {
+    width: auto;
+    overflow-wrap: anywhere;
+    text-align: left;
+  }
+
+  .distribution-table-stacked :is(th, td):last-child {
+    width: 1%;
+    min-width: calc(7ch + var(--space-3) * 2);
+    border-right: 0;
+    white-space: nowrap;
+    overflow-wrap: normal;
   }
 }
 
@@ -1039,7 +1094,8 @@ onBeforeUnmount(() => {
   border-right: 0;
 }
 
-.distribution-table tbody tr:last-child td {
+.distribution-table-paired tbody tr:last-child td,
+.distribution-table-stacked tbody tr:last-child td {
   border-bottom: 0;
 }
 

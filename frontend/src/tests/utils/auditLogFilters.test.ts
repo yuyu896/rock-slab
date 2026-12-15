@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { parseQuery, stringifyQuery } from 'vue-router'
 import {
   auditLogListParams,
+  createDefaultAuditLogFilters,
   defaultAuditLogFilters,
   encodeAuditLogQuery,
   parseAuditLogQuery,
@@ -27,6 +28,31 @@ describe('审计日志日期范围', () => {
 })
 
 describe('审计日志查询参数', () => {
+  it('使用北京时间计算默认七日范围，并与显式全部日期区分', () => {
+    const beforeShanghaiMidnight = createDefaultAuditLogFilters(new Date('2026-12-15T15:59:59Z'))
+    const afterShanghaiMidnight = createDefaultAuditLogFilters(new Date('2026-12-15T16:00:00Z'))
+
+    expect(beforeShanghaiMidnight).toMatchObject({ startDate: '2026-12-09', endDate: '2026-12-15' })
+    expect(afterShanghaiMidnight).toMatchObject({ startDate: '2026-12-10', endDate: '2026-12-16' })
+    expect(parseAuditLogQuery({}, beforeShanghaiMidnight).filters).toEqual(beforeShanghaiMidnight)
+    expect(parseAuditLogQuery({ dateRange: 'all' }, beforeShanghaiMidnight).filters)
+      .toMatchObject({ startDate: null, endDate: null })
+
+    const allDatesQuery = {
+      filters: { ...defaultAuditLogFilters },
+      page: 1,
+      pageSize: 50,
+    }
+    expect(encodeAuditLogQuery(allDatesQuery)).toEqual({ dateRange: 'all' })
+    expect(parseAuditLogQuery(
+      parseQuery(stringifyQuery(encodeAuditLogQuery(allDatesQuery))),
+      beforeShanghaiMidnight,
+    ).filters)
+      .toMatchObject({ startDate: null, endDate: null })
+    expect(auditLogListParams(allDatesQuery)).not.toHaveProperty('start_date')
+    expect(auditLogListParams(allDatesQuery)).not.toHaveProperty('end_date')
+  })
+
   it('在 URL 中往返失败状态、历史代码、日期与非默认分页，并保留 API 契约', () => {
     const restored = parseAuditLogQuery({
       action: ['legacy_action', 'create'],
@@ -77,7 +103,7 @@ describe('审计日志查询参数', () => {
       page: 1,
       pageSize: 50,
     })
-    expect(encodeAuditLogQuery(restored)).toEqual({ action: 'legacy_action' })
+    expect(encodeAuditLogQuery(restored)).toEqual({ action: 'legacy_action', dateRange: 'all' })
     expect(auditLogListParams(restored)).toEqual({ action: 'legacy_action', page: 1, pageSize: 50 })
   })
 
@@ -89,6 +115,10 @@ describe('审计日志查询参数', () => {
     const restored = parseAuditLogQuery({ page: String(Number.MAX_SAFE_INTEGER), isSuccess: '1' })
     expect(restored.page).toBe(Number.MAX_SAFE_INTEGER)
     expect(auditLogListParams(restored).is_success).toBe(true)
-    expect(encodeAuditLogQuery(restored)).toEqual({ page: String(Number.MAX_SAFE_INTEGER), isSuccess: '1' })
+    expect(encodeAuditLogQuery(restored)).toEqual({
+      page: String(Number.MAX_SAFE_INTEGER),
+      isSuccess: '1',
+      dateRange: 'all',
+    })
   })
 })

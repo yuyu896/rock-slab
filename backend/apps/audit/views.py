@@ -21,6 +21,13 @@ User = get_user_model()
 AUDIT_TIME_ZONE = ZoneInfo('Asia/Shanghai')
 
 
+def _audit_statistics_window():
+    today = timezone.now().astimezone(AUDIT_TIME_ZONE).date()
+    start_at = datetime.combine(today - timedelta(days=6), time.min, tzinfo=AUDIT_TIME_ZONE)
+    end_at = datetime.combine(today + timedelta(days=1), time.min, tzinfo=AUDIT_TIME_ZONE)
+    return start_at, end_at
+
+
 class AuditLogPagination(StandardPagination):
     def get_page_number(self, request, paginator):
         page_number = super().get_page_number(request, paginator)
@@ -144,10 +151,8 @@ class AuditLogViewSet(viewsets.ReadOnlyModelViewSet):
     @action(detail=False, methods=['get'])
     def statistics(self, request):
         """操作统计 - 最近7天"""
-        today = timezone.now().astimezone(AUDIT_TIME_ZONE).date()
-        first_day = today - timedelta(days=6)
-        start_at = datetime.combine(first_day, time.min, tzinfo=AUDIT_TIME_ZONE)
-        end_at = datetime.combine(today + timedelta(days=1), time.min, tzinfo=AUDIT_TIME_ZONE)
+        start_at, end_at = _audit_statistics_window()
+        first_day = start_at.date()
 
         grouped_stats = self.get_queryset().filter(
             created_at__gte=start_at,
@@ -174,8 +179,12 @@ class AuditLogViewSet(viewsets.ReadOnlyModelViewSet):
 
     @action(detail=False, methods=['get'])
     def by_action(self, request):
-        """按操作类型统计"""
-        stats = self.get_queryset().values('action').annotate(
+        """按操作类型统计北京时间近7天的日志"""
+        start_at, end_at = _audit_statistics_window()
+        stats = self.get_queryset().filter(
+            created_at__gte=start_at,
+            created_at__lt=end_at,
+        ).values('action').annotate(
             count=Count('id'),
         ).order_by('-count', 'action')
 
@@ -183,8 +192,12 @@ class AuditLogViewSet(viewsets.ReadOnlyModelViewSet):
 
     @action(detail=False, methods=['get'])
     def by_resource(self, request):
-        """按资源类型统计"""
-        stats = self.get_queryset().values('resource_type').annotate(
+        """按资源类型统计北京时间近7天的日志"""
+        start_at, end_at = _audit_statistics_window()
+        stats = self.get_queryset().filter(
+            created_at__gte=start_at,
+            created_at__lt=end_at,
+        ).values('resource_type').annotate(
             count=Count('id'),
         ).order_by('-count', 'resource_type')[:20]
 

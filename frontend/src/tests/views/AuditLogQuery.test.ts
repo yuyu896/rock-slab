@@ -5,6 +5,7 @@ import { defineComponent, h } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import type { AuditLogSummary, getAuditLogs } from '@/api/audit'
 import BasePagination from '@/components/BasePagination.vue'
+import { createDefaultAuditLogFilters } from '@/utils/auditLogFilters'
 import AuditLog from '@/views/AuditLog.vue'
 
 const mocks = vi.hoisted(() => ({
@@ -115,6 +116,11 @@ function dateInput(wrapper: PageWrapper, field: 'start' | 'end') {
   return wrapper.get<HTMLInputElement>(`#audit-${field}-date`)
 }
 
+function withDefaultDateRange(query: Record<string, string>) {
+  const { startDate, endDate } = createDefaultAuditLogFilters()
+  return { ...query, dateRange: `${startDate},${endDate}` }
+}
+
 function submitFilters(wrapper: PageWrapper) {
   return wrapper.get('form').trigger('submit')
 }
@@ -148,6 +154,29 @@ describe('审计日志列表查询', () => {
     mocks.getAuditByAction.mockResolvedValue({ data: [] })
     mocks.getAuditByResource.mockResolvedValue({ data: [] })
     mocks.getAuditFilterOptions.mockResolvedValue({ data: directoryResponse })
+  })
+
+  it('无日期范围时预填并请求北京时间近七天，重置后恢复该范围', async () => {
+    const defaults = createDefaultAuditLogFilters()
+    const { wrapper, router } = await mountPage()
+
+    expect(dateInput(wrapper, 'start').element.value).toBe(defaults.startDate)
+    expect(dateInput(wrapper, 'end').element.value).toBe(defaults.endDate)
+    expect(router.currentRoute.value.query.dateRange).toBe(`${defaults.startDate},${defaults.endDate}`)
+    expect(requests[0].params).toMatchObject({
+      start_date: defaults.startDate,
+      end_date: defaults.endDate,
+    })
+    expect(requests.length).toBe(1)
+
+    await wrapper.get('.reset-btn').trigger('click')
+
+    expect(dateInput(wrapper, 'start').element.value).toBe(defaults.startDate)
+    expect(dateInput(wrapper, 'end').element.value).toBe(defaults.endDate)
+    expect(requests[1].params).toMatchObject({
+      start_date: defaults.startDate,
+      end_date: defaults.endDate,
+    })
   })
 
   it('表单保存全部筛选草稿，仅提交时更新列表和链接，并可提交同一天或清空范围', async () => {
@@ -203,7 +232,7 @@ describe('审计日志列表查询', () => {
     expect(requests[2].params).toMatchObject({ search: '关键词', is_success: false, page: 1, pageSize: 20 })
     expect(requests[2].params?.start_date).toBeUndefined()
     expect(requests[2].params?.end_date).toBeUndefined()
-    expect(router.currentRoute.value.query.dateRange).toBeUndefined()
+    expect(router.currentRoute.value.query.dateRange).toBe('all')
   })
 
   it.each([
@@ -221,7 +250,7 @@ describe('审计日志列表查询', () => {
     await flushPromises()
 
     expect(requests).toHaveLength(1)
-    expect(router.currentRoute.value.query).toEqual({ search: '原查询', page: '2' })
+    expect(router.currentRoute.value.query).toEqual(withDefaultDateRange({ search: '原查询', page: '2' }))
     expect(wrapper.get('.log-table tbody').text()).toContain('仍有效的结果')
     expect(pagination(wrapper).props('currentPage')).toBe(2)
     expect(wrapper.find('form [role="alert"]').exists()).toBe(false)
@@ -239,7 +268,7 @@ describe('审计日志列表查询', () => {
 
     expect(requests).toHaveLength(3)
     expect(requests.map((request) => request.params)).toEqual(Array(3).fill(requests[0].params))
-    expect(router.currentRoute.value.query).toEqual({ search: '同一条件' })
+    expect(router.currentRoute.value.query).toEqual(withDefaultDateRange({ search: '同一条件' }))
     expectLoading(wrapper)
   })
 
@@ -265,7 +294,7 @@ describe('审计日志列表查询', () => {
 
     expect(requests).toHaveLength(3)
     expect(requests.map((request) => request.params?.action)).toEqual(['create', 'delete', 'create'])
-    expect(router.currentRoute.value.query).toEqual({ action: 'create' })
+    expect(router.currentRoute.value.query).toEqual(withDefaultDateRange({ action: 'create' }))
     expect(actionControl(wrapper).element.value).toBe('create')
   })
 
@@ -353,7 +382,7 @@ describe('审计日志列表查询', () => {
     expect(wrapper.get('.log-table tbody').text()).toContain('最新一批记录')
     expect(wrapper.text()).not.toContain('过时记录')
     expect(pagination(wrapper).props('total')).toBe(99)
-    expect(router.currentRoute.value.query).toEqual({ action: latestAction })
+    expect(router.currentRoute.value.query).toEqual(withDefaultDateRange({ action: latestAction }))
     expect(requests).toHaveLength(scenario === '相同条件重新提交' ? 4 : 3)
   })
 
@@ -382,7 +411,7 @@ describe('审计日志列表查询', () => {
     expect(requests[1].signal?.aborted).toBe(true)
   })
 
-  it('首屏服务异常显示错误与重试入口，成功空结果才显示空态', async () => {
+  it('首屏服务异常显示错误与重试入口，近期查询成功空结果显示空态', async () => {
     const { wrapper } = await mountPage()
     requests[0].reject(httpError(503))
     await flushPromises()
@@ -393,7 +422,7 @@ describe('审计日志列表查询', () => {
     await wrapper.findAll('button').find((button) => button.text() === '重试')!.trigger('click')
     requests[1].resolve(listResponse())
     await flushPromises()
-    expect(wrapper.get('.log-table-container').text()).toContain('暂无审计日志')
+    expect(wrapper.get('.log-table-container').text()).toContain('没有符合条件的日志')
   })
 
   it('有筛选的空结果可清除筛选并从第一页重新查询', async () => {
@@ -526,17 +555,19 @@ describe('审计日志列表查询', () => {
     const { wrapper, router } = await mountPage('/audit?action=create&search=原条件&page=2&pageSize=20')
     requests[0].resolve(listResponse('第2页记录'))
     await flushPromises()
+    const defaults = createDefaultAuditLogFilters()
 
     await searchInput(wrapper).setValue('新关键词')
     if (operation === '重置') {
       await dateInput(wrapper, 'start').setValue('2026-12-01')
+      await dateInput(wrapper, 'end').setValue('')
       await submitFilters(wrapper)
       expect(wrapper.find('form [role="alert"]').exists()).toBe(false)
       expect(document.body.querySelector('.el-message__content')?.textContent).toContain('请选择结束日期')
       await wrapper.get('.reset-btn').trigger('click')
       expect(wrapper.find('form [role="alert"]').exists()).toBe(false)
-      expect(dateInput(wrapper, 'start').element.value).toBe('')
-      expect(dateInput(wrapper, 'end').element.value).toBe('')
+      expect(dateInput(wrapper, 'start').element.value).toBe(defaults.startDate)
+      expect(dateInput(wrapper, 'end').element.value).toBe(defaults.endDate)
       expect(searchInput(wrapper).element.value).toBe('')
     } else {
       await submitFilters(wrapper)
@@ -547,9 +578,9 @@ describe('审计日志列表查询', () => {
     expect(requests[1].params).toMatchObject({ page: 1, pageSize: 20 })
     expect(requests[1].params?.action).toBe(operation === '重置' ? undefined : 'create')
     expect(requests[1].params?.search).toBe(operation === '重置' ? undefined : '新关键词')
-    expect(router.currentRoute.value.query).toEqual(operation === '重置'
+    expect(router.currentRoute.value.query).toEqual(withDefaultDateRange(operation === '重置'
       ? { pageSize: '20' }
-      : { action: 'create', search: '新关键词', pageSize: '20' })
+      : { action: 'create', search: '新关键词', pageSize: '20' }))
   })
 
   it('已确认越界时保留筛选和每页条数，补查第一页一次', async () => {
@@ -560,7 +591,7 @@ describe('审计日志列表查询', () => {
     await flushPromises()
     expect(requests).toHaveLength(2)
     expect(requests[1].params).toEqual({ ...requests[0].params, page: 1 })
-    expect(router.currentRoute.value.query).toEqual({ search: '已提交', isSuccess: '0', pageSize: '20' })
+    expect(router.currentRoute.value.query).toEqual(withDefaultDateRange({ search: '已提交', isSuccess: '0', pageSize: '20' }))
     expect(searchInput(wrapper).element.value).toBe('越界补查时未提交')
     expectLoading(wrapper)
     requests[1].resolve(listResponse('补查第一页'))
@@ -602,7 +633,7 @@ describe('审计日志列表查询', () => {
     await flushPromises()
 
     expect(requests).toHaveLength(2)
-    expect(router.currentRoute.value.query).toEqual({ action: 'delete' })
+    expect(router.currentRoute.value.query).toEqual(withDefaultDateRange({ action: 'delete' }))
     expect(wrapper.get('.log-table tbody').text()).toContain('新筛选结果')
   })
 })

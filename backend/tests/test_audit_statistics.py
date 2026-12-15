@@ -14,6 +14,13 @@ BY_RESOURCE_URL = '/api/audit/by_resource/'
 FIXED_NOW = datetime(2026, 12, 9, 4, 0, tzinfo=UTC)
 
 
+@pytest.fixture
+def fixed_audit_time(monkeypatch):
+    from apps.audit import views
+
+    monkeypatch.setattr(views.timezone, 'now', lambda: FIXED_NOW)
+
+
 def _log_at(*, created_at, action='create', resource_type='Asset', is_success=True):
     log = AuditLog.objects.create(
         action=action,
@@ -107,7 +114,7 @@ class TestAuditStatistics:
         assert data[-1] == {'date': '2026-12-09', 'total': 1, 'success': 1, 'failed': 0}
 
     def test_distribution_endpoints_ignore_list_filters_and_stably_sort_ties(
-        self, authenticated_client,
+        self, authenticated_client, fixed_audit_time,
     ):
         _clear_fixture_audit_logs()
         for action in ('beta', 'alpha'):
@@ -120,6 +127,12 @@ class TestAuditStatistics:
                 created_at=FIXED_NOW,
                 action='largest',
                 resource_type=f'Resource-{index:02d}',
+            )
+        for _ in range(25):
+            _log_at(
+                created_at=datetime(2026, 12, 2, 15, 59, 59, tzinfo=UTC),
+                action='historically_largest',
+                resource_type='HistoricallyLargestResource',
             )
 
         action_response = authenticated_client.get(
@@ -150,6 +163,50 @@ class TestAuditStatistics:
         assert [item['resourceType'] for item in resources[3:]] == [
             f'Resource-{index:02d}' for index in range(17)
         ]
+
+    @pytest.mark.parametrize('endpoint, code_field', [
+        (BY_ACTION_URL, 'action'),
+        (BY_RESOURCE_URL, 'resourceType'),
+    ])
+    @pytest.mark.parametrize('active_timezone', ['Asia/Shanghai', 'UTC', 'America/New_York'])
+    def test_distribution_endpoints_use_same_beijing_window_as_trend(
+        self, authenticated_client, fixed_audit_time, endpoint, code_field, active_timezone,
+    ):
+        from django.utils import timezone
+
+        _clear_fixture_audit_logs()
+        for created_at in (
+            datetime(2026, 12, 2, 16, 0, tzinfo=UTC),
+            FIXED_NOW,
+            datetime(2026, 12, 9, 15, 59, 59, 999999, tzinfo=UTC),
+        ):
+            _log_at(created_at=created_at, action='inside', resource_type='inside')
+        for created_at in (
+            datetime(2026, 12, 2, 15, 59, 59, 999999, tzinfo=UTC),
+            datetime(2026, 12, 9, 16, 0, tzinfo=UTC),
+        ):
+            _log_at(created_at=created_at, action='outside', resource_type='outside')
+
+        with timezone.override(active_timezone):
+            response = authenticated_client.get(endpoint, HTTP_ACCEPT='application/json')
+            trend_response = authenticated_client.get(STATISTICS_URL, HTTP_ACCEPT='application/json')
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json() == [{code_field: 'inside', 'count': 3}]
+        assert trend_response.status_code == status.HTTP_200_OK
+        assert sum(day['total'] for day in trend_response.json()) == 3
+
+    @pytest.mark.parametrize('endpoint', [BY_ACTION_URL, BY_RESOURCE_URL])
+    def test_distribution_endpoints_return_empty_when_only_old_logs_exist(
+        self, authenticated_client, fixed_audit_time, endpoint,
+    ):
+        _clear_fixture_audit_logs()
+        _log_at(created_at=datetime(2026, 12, 2, 15, 59, 59, 999999, tzinfo=UTC))
+
+        response = authenticated_client.get(endpoint, HTTP_ACCEPT='application/json')
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json() == []
 
     @pytest.mark.parametrize('endpoint', [STATISTICS_URL, BY_ACTION_URL, BY_RESOURCE_URL])
     def test_statistics_endpoints_remain_admin_only(

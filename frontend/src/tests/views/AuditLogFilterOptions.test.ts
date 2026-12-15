@@ -216,10 +216,18 @@ describe('审计日志筛选选项目录', () => {
 
     expect(wrapper.get('.log-table tbody').text()).toContain('修改密码')
     expect(wrapper.get('.log-table tbody').text()).toContain('对账任务')
-    expect(wrapper.get('table[aria-label="操作类型及次数"]').text()).toContain('修改密码')
-    expect(wrapper.get('table[aria-label="操作类型及次数"]').text()).toContain('legacy_action')
-    expect(wrapper.get('table[aria-label="资源类型及数量"]').text()).toContain('对账任务')
-    expect(wrapper.get('table[aria-label="资源类型及数量"]').text()).toContain('LegacyResource')
+    const actionTables = wrapper.findAll('table[aria-label^="操作类型及次数"]')
+    const resourceTables = wrapper.findAll('table[aria-label^="资源类型及数量"]')
+    expect(actionTables).toHaveLength(2)
+    expect(resourceTables).toHaveLength(2)
+    for (const table of actionTables) {
+      expect(table.text()).toContain('修改密码')
+      expect(table.text()).toContain('legacy_action')
+    }
+    for (const table of resourceTables) {
+      expect(table.text()).toContain('对账任务')
+      expect(table.text()).toContain('LegacyResource')
+    }
 
     await wrapper.get('#audit-log-detail-action-audit-1').trigger('click')
     await flushPromises()

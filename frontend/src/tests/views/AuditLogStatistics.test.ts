@@ -127,7 +127,7 @@ describe('审计日志统计卡', () => {
     expect(trend.text()).not.toContain('暂无审计日志')
   })
 
-  it('将操作与资源分布按带网格线的表格呈现', async () => {
+  it('用近七天标题呈现操作前八项和资源前六项，完整显示大数值', async () => {
     mocks.getAuditFilterOptions.mockResolvedValue({
       data: {
         actions: [
@@ -142,46 +142,75 @@ describe('审计日志统计卡', () => {
     })
     mocks.getAuditByAction.mockResolvedValue({
       data: [
-        { action: 'login', count: 246 },
-        { action: 'approve', count: 33 },
-        { action: 'purchase', count: 23 },
+        { action: 'login', count: 1234567 },
+        { action: 'approve', count: 123456 },
+        { action: 'purchase', count: 16210 },
         { action: 'inbound_reject', count: 21 },
         { action: 'update', count: 18 },
         { action: 'recovery', count: 13 },
         { action: 'resubmit', count: 9 },
         { action: 'start', count: 9 },
+        { action: 'outside-top-eight', count: 1 },
       ],
     })
     mocks.getAuditByResource.mockResolvedValue({
       data: [
-        { resourceType: 'LoginSession', count: 246 },
-        { resourceType: 'Transfer', count: 118 },
-        { resourceType: 'InventoryTask', count: 15 },
+        { resourceType: 'LoginSession', count: 1234567 },
+        { resourceType: 'Transfer', count: 123456 },
+        { resourceType: 'InventoryTask', count: 16210 },
         { resourceType: 'ReconciliationTask', count: 8 },
         { resourceType: 'User', count: 8 },
         { resourceType: 'ReconciliationDifference', count: 6 },
+        { resourceType: 'OutsideTopSix', count: 1 },
       ],
     })
 
     const { wrapper } = await mountPage()
     await flushPromises()
 
-    const actionTable = statsCard(wrapper, '操作类型分布').get('table.distribution-table')
-    const resourceTable = statsCard(wrapper, '资源类型分布').get('table.distribution-table')
+    const actionCard = statsCard(wrapper, '操作类型分布')
+    const resourceCard = statsCard(wrapper, '资源类型分布')
+    const actionTable = actionCard.get('table.distribution-table-paired')
+    const resourceTable = resourceCard.get('table.distribution-table-paired')
+    const actionStackedTable = actionCard.get('table.distribution-table-stacked')
+    const resourceStackedTable = resourceCard.get('table.distribution-table-stacked')
+    expect(statsCard(wrapper, '操作类型分布').get('h4').text()).toBe('操作类型分布（近 7 天）')
+    expect(statsCard(wrapper, '资源类型分布').get('h4').text()).toBe('资源类型分布（近 7 天）')
     expect(actionTable.findAll('thead th').map(cell => cell.text())).toEqual([
       '操作类型', '次数', '操作类型', '次数',
     ])
     expect(actionTable.findAll('tbody tr')).toHaveLength(4)
     expect(actionTable.findAll('tbody tr')[0].findAll('td').map(cell => cell.text())).toEqual([
-      '登录', '246', '审批通过', '33',
+      '登录', '1234567', '审批通过', '123456',
     ])
+    expect(actionTable.findAll('tbody td:nth-child(even)').map(cell => cell.text())).toEqual([
+      '1234567', '123456', '16210', '21', '18', '13', '9', '9',
+    ])
+    expect(actionTable.text()).not.toContain('outside-top-eight')
     expect(resourceTable.findAll('thead th').map(cell => cell.text())).toEqual([
       '资源类型', '数量', '资源类型', '数量',
     ])
     expect(resourceTable.findAll('tbody tr')).toHaveLength(3)
     expect(resourceTable.findAll('tbody tr')[0].findAll('td').map(cell => cell.text())).toEqual([
-      '登录会话', '246', '流转单', '118',
+      '登录会话', '1234567', '流转单', '123456',
     ])
+    expect(resourceTable.findAll('tbody td:nth-child(even)').map(cell => cell.text())).toEqual([
+      '1234567', '123456', '16210', '8', '8', '6',
+    ])
+    expect(resourceTable.text()).not.toContain('OutsideTopSix')
+
+    expect(actionStackedTable.findAll('thead th').map(cell => cell.text())).toEqual(['操作类型', '次数'])
+    expect(actionStackedTable.findAll('tbody tr')).toHaveLength(8)
+    expect(actionStackedTable.findAll('tbody tr')[0].findAll('td').map(cell => cell.text())).toEqual([
+      '登录', '1234567',
+    ])
+    expect(actionStackedTable.text()).not.toContain('outside-top-eight')
+    expect(resourceStackedTable.findAll('thead th').map(cell => cell.text())).toEqual(['资源类型', '数量'])
+    expect(resourceStackedTable.findAll('tbody tr')).toHaveLength(6)
+    expect(resourceStackedTable.findAll('tbody tr')[0].findAll('td').map(cell => cell.text())).toEqual([
+      '登录会话', '1234567',
+    ])
+    expect(resourceStackedTable.text()).not.toContain('OutsideTopSix')
   })
 
   it('分布项为奇数时左右行数一致，末行右侧留空', async () => {
@@ -197,10 +226,15 @@ describe('审计日志统计卡', () => {
     const { wrapper } = await mountPage()
     await flushPromises()
 
-    const rows = statsCard(wrapper, '操作类型分布').get('table.distribution-table').findAll('tbody tr')
+    const actionCard = statsCard(wrapper, '操作类型分布')
+    const rows = actionCard.get('table.distribution-table-paired').findAll('tbody tr')
     expect(rows).toHaveLength(2)
     expect(rows[0].findAll('td').map(cell => cell.text())).toEqual(['修改密码', '8', 'update', '3'])
     expect(rows[1].findAll('td').map(cell => cell.text())).toEqual(['delete', '2', '', ''])
+
+    const stackedRows = actionCard.get('table.distribution-table-stacked').findAll('tbody tr')
+    expect(stackedRows).toHaveLength(3)
+    expect(stackedRows[2].findAll('td').map(cell => cell.text())).toEqual(['delete', '2'])
   })
 
   it('独立展示三个端点的加载结果与失败，不影响日志列表', async () => {
@@ -301,8 +335,8 @@ describe('审计日志统计卡', () => {
     expect(trend.get('.chart-axis-maximum').text()).toBe('1')
     expect(trend.get('.chart-axis-zero').text()).toBe('0')
     expect(trend.findAll('.chart-bar').every(bar => (bar.element as HTMLElement).style.height === '0%')).toBe(true)
-    expect(statsCard(wrapper, '操作类型分布').get('[role="status"]').text()).toBe('暂无操作类型统计')
-    expect(statsCard(wrapper, '资源类型分布').get('[role="status"]').text()).toBe('暂无资源类型统计')
+    expect(statsCard(wrapper, '操作类型分布').get('[role="status"]').text()).toBe('近 7 天暂无操作类型统计')
+    expect(statsCard(wrapper, '资源类型分布').get('[role="status"]').text()).toBe('近 7 天暂无资源类型统计')
   })
 
   it('页面卸载后忽略尚未完成的统计响应', async () => {

@@ -25,6 +25,24 @@ export const defaultAuditLogFilters: AuditLogFilters = {
   search: '',
 }
 
+const auditDateFormatter = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+})
+
+export function createDefaultAuditLogFilters(now = new Date()): AuditLogFilters {
+  const dateParts = Object.fromEntries(
+    auditDateFormatter.formatToParts(now).map(({ type, value }) => [type, value]),
+  )
+  const endDate = `${dateParts.year}-${dateParts.month}-${dateParts.day}`
+  const todayUtc = Date.UTC(Number(dateParts.year), Number(dateParts.month) - 1, Number(dateParts.day))
+  const startDate = new Date(todayUtc - 6 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+
+  return { ...defaultAuditLogFilters, startDate, endDate }
+}
+
 const defaultPage = 1
 const defaultPageSize = 50
 const allowedPageSizes = ['10', '20', '50', '100']
@@ -68,8 +86,12 @@ function parsePage(value: string): number {
   return Number.isSafeInteger(page) && page > 0 ? page : defaultPage
 }
 
-export function parseAuditLogQuery(query: LocationQuery): AuditLogQuery {
-  const dateParts = firstQueryValue(query, 'dateRange').split(',')
+export function parseAuditLogQuery(
+  query: LocationQuery,
+  fallbackFilters: AuditLogFilters = defaultAuditLogFilters,
+): AuditLogQuery {
+  const rawDateRange = firstQueryValue(query, 'dateRange')
+  const dateParts = rawDateRange.split(',')
   const dateRange = dateParts.length === 2 ? validDateRange(dateParts[0], dateParts[1]) : undefined
   const isSuccess = firstQueryValue(query, 'isSuccess')
   const pageSize = firstQueryValue(query, 'pageSize')
@@ -79,8 +101,8 @@ export function parseAuditLogQuery(query: LocationQuery): AuditLogQuery {
       action: firstQueryValue(query, 'action'),
       resourceType: firstQueryValue(query, 'resourceType'),
       isSuccess: isSuccess === '1' || isSuccess === '0' ? isSuccess === '1' : undefined,
-      startDate: dateRange?.[0] ?? null,
-      endDate: dateRange?.[1] ?? null,
+      startDate: rawDateRange === 'all' ? null : dateRange?.[0] ?? fallbackFilters.startDate,
+      endDate: rawDateRange === 'all' ? null : dateRange?.[1] ?? fallbackFilters.endDate,
       search: firstQueryValue(query, 'search').trim(),
     },
     page: parsePage(firstQueryValue(query, 'page')),
@@ -97,6 +119,7 @@ export function encodeAuditLogQuery({ filters, page, pageSize }: AuditLogQuery):
   if (filters.resourceType) query.resourceType = filters.resourceType
   if (filters.isSuccess !== undefined) query.isSuccess = filters.isSuccess ? '1' : '0'
   if (dateRange) query.dateRange = dateRange.join(',')
+  else if (!filters.startDate && !filters.endDate) query.dateRange = 'all'
   if (search) query.search = search
   if (page !== defaultPage) query.page = String(page)
   if (pageSize !== defaultPageSize) query.pageSize = String(pageSize)
