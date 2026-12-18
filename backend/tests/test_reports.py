@@ -102,6 +102,14 @@ class TestReportOverview:
         assert data['activeRate'] == 0
         assert data['growthRate'] == 0
 
+    def test_invalid_date_range_is_rejected_even_for_snapshot_metrics(self, authenticated_client):
+        response = authenticated_client.get(
+            '/api/reports/overview/', {'dateRange': 'month'},
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert 'dateRange' in response.data
+
     def test_overview_counts_ledger_totals(self, authenticated_client, branch):
         _seed(branch, 'RP-O-001', stock=3, in_use=2, recycle=1)
         resp = authenticated_client.get('/api/reports/overview/')
@@ -252,6 +260,39 @@ class TestReportTransfers:
         resp = authenticated_client.get('/api/reports/transfers/?type=transfer')
         assert all(row['actionType'] == 'transfer' for row in resp.data)
 
+    def test_date_range_includes_both_boundaries(self, authenticated_client, branch):
+        before = self._make_transfer(branch, 'RP-T-DATE-0', 'transfer')
+        start = self._make_transfer(branch, 'RP-T-DATE-1', 'transfer')
+        end = self._make_transfer(branch, 'RP-T-DATE-2', 'transfer')
+        after = self._make_transfer(branch, 'RP-T-DATE-3', 'transfer')
+        before.调拨日期 = date(2026, 7, 31)
+        start.调拨日期 = date(2026, 8, 1)
+        end.调拨日期 = date(2026, 8, 7)
+        after.调拨日期 = date(2026, 8, 8)
+        Transfer.objects.bulk_update([before, start, end, after], ['调拨日期'])
+
+        response = authenticated_client.get(
+            '/api/reports/transfers/',
+            {'dateRange': '2026-08-01,2026-08-07'},
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert {row['docNumber'] for row in response.data} == {
+            start.单据编号, end.单据编号,
+        }
+
+    @pytest.mark.parametrize(
+        'date_range',
+        ['last-seven-days', '2026-02-30,2026-03-01', '2026-08-08,2026-08-01'],
+    )
+    def test_invalid_date_range_is_rejected(self, authenticated_client, date_range):
+        response = authenticated_client.get(
+            '/api/reports/transfers/', {'dateRange': date_range},
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert 'dateRange' in response.data
+
 
 # ---------------------------------------------------------------------------
 # Data scoping
@@ -358,3 +399,45 @@ class TestChangesByItem:
         row = next(r for r in resp.data['results'] if r['code'] == 'PUR-001')
         assert row['cols']['入库'] == 10  # 09-15 那张被时间窗排除
         assert row['cols']['回收'] == 0
+
+    def test_date_range_includes_both_boundaries(self, admin_user, branch, item_id):
+        item = _item('PUR-DATE-BOUNDARY')
+        for code, day, quantity in (
+            ('CBI-DATE-BEFORE', 31, 2),
+            ('CBI-DATE-START', 1, 3),
+            ('CBI-DATE-END', 7, 5),
+            ('CBI-DATE-AFTER', 8, 11),
+        ):
+            transfer = Transfer.objects.create(
+                单据编号=code,
+                调拨日期=date(2026, 8, day) if day != 31 else date(2026, 7, day),
+                action_type='purchase',
+                审批状态='已入库',
+                调出分公司=branch.name,
+                from_branch=branch,
+                to_branch=branch,
+            )
+            TransferLine.objects.create(
+                transfer=transfer, item=item, 行号=1, 数量=quantity,
+            )
+
+        response = _client_for(admin_user).get(
+            '/api/reports/changes-by-item/',
+            {'dateRange': '2026-08-01,2026-08-07'},
+        )
+
+        assert response.status_code == 200
+        row = next(r for r in response.data['results'] if r['code'] == item.asset_code)
+        assert row['cols']['入库'] == 8
+
+    @pytest.mark.parametrize(
+        'date_range',
+        ['custom', '2026-02-30,2026-03-01', '2026-09-08,2026-09-01'],
+    )
+    def test_invalid_date_range_is_rejected(self, admin_user, date_range):
+        response = _client_for(admin_user).get(
+            '/api/reports/changes-by-item/', {'dateRange': date_range},
+        )
+
+        assert response.status_code == 400
+        assert 'dateRange' in response.data

@@ -104,6 +104,34 @@ class TestConsumablesReport:
         assert resp.data['months'] == ['2026-08']
         assert resp.data['grandTotal'] == {'2026-08': 3, 'total': 3}
 
+    def test_date_range_includes_both_boundaries(self, authenticated_client, branch, department):
+        paper = _consumable('CR-DATE-BOUNDARY', '打印纸')
+        _assign(branch, [(paper, 2, department)], date(2026, 7, 31))
+        _assign(branch, [(paper, 3, department)], date(2026, 8, 1))
+        _assign(branch, [(paper, 5, department)], date(2026, 8, 7))
+        _assign(branch, [(paper, 11, department)], date(2026, 8, 8))
+
+        response = authenticated_client.get(
+            '/api/reports/consumables/',
+            {'dateRange': '2026-08-01,2026-08-07'},
+        )
+
+        assert response.status_code == 200
+        assert response.data['months'] == ['2026-08']
+        assert response.data['grandTotal'] == {'2026-08': 8, 'total': 8}
+
+    @pytest.mark.parametrize(
+        'date_range',
+        ['quarter', '2026-02-30,2026-03-01', '2026-08-08,2026-08-01'],
+    )
+    def test_invalid_date_range_is_rejected(self, authenticated_client, date_range):
+        response = authenticated_client.get(
+            '/api/reports/consumables/', {'dateRange': date_range},
+        )
+
+        assert response.status_code == 400
+        assert 'dateRange' in response.data
+
     def test_scoped_user_sees_own_branch_only(self, supervisor_user, branch, second_branch, department):
         paper = _consumable('CR-041', '打印纸')
         _assign(branch, [(paper, 5, department)], date(2026, 8, 10))

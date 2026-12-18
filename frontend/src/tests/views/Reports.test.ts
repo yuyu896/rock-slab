@@ -1,9 +1,13 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 
-vi.mock('element-plus', () => ({
-  ElMessage: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
-}))
+vi.mock('element-plus', async importOriginal => {
+  const actual = await importOriginal<typeof import('element-plus')>()
+  return {
+    ...actual,
+    ElMessage: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
+  }
+})
 
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push: vi.fn() }),
@@ -20,8 +24,37 @@ vi.mock('@/api/reports', () => ({
   getChangesByItem: vi.fn().mockResolvedValue({ data: { columns: ['入库', '领用', '归还', '调拨', '回收'], results: [] } }),
 }))
 
+vi.mock('xlsx', () => ({
+  utils: {
+    book_new: vi.fn(() => ({ sheets: [] as unknown[] })),
+    json_to_sheet: vi.fn((rows: unknown[]) => ({ rows })),
+    book_append_sheet: vi.fn((book: { sheets: unknown[] }, sheet: unknown, name: string) => {
+      book.sheets.push({ name, sheet })
+    }),
+  },
+  writeFile: vi.fn(),
+}))
+
 import Reports from '@/views/Reports.vue'
-import { getOverview, getByBranch, getByStatus, getByCategory, getTransferReport, getConsumptionReport } from '@/api/reports'
+import { ElDatePicker } from 'element-plus'
+import {
+  getOverview,
+  getByBranch,
+  getByStatus,
+  getByCategory,
+  getTransferReport,
+  getConsumptionReport,
+  getChangesByItem,
+} from '@/api/reports'
+import * as XLSX from 'xlsx'
+
+const DatePickerStub = {
+  props: ['modelValue', 'type', 'format', 'valueFormat', 'startPlaceholder', 'endPlaceholder', 'rangeSeparator'],
+  emits: ['update:modelValue'],
+  template: '<input class="date-input" :aria-label="$attrs[\'aria-label\']" :value="Array.isArray(modelValue) ? modelValue.join(\' 至 \') : modelValue" />',
+}
+const SelectStub = { template: '<div><slot /></div>' }
+const OptionStub = { template: '<div />' }
 
 function _mockAll(overrides: Record<string, any> = {}) {
   vi.mocked(getOverview).mockResolvedValue({
@@ -61,10 +94,14 @@ function _mockAll(overrides: Record<string, any> = {}) {
   } as any)
 }
 
-async function mountReports() {
+async function mountReports({ realDatePicker = false }: { realDatePicker?: boolean } = {}) {
   const wrapper = mount(Reports, {
     global: {
-      components: {}, // el-select 等由模板未解析组件警告容忍
+      components: {
+        ElDatePicker: realDatePicker ? ElDatePicker : DatePickerStub,
+        ElSelect: SelectStub,
+        ElOption: OptionStub,
+      },
     },
   })
   await flushPromises()
@@ -75,6 +112,102 @@ describe('Reports 报表页真实数据契约（P3 刀二）', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     _mockAll()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('defaults all period-based requests to the latest seven Shanghai calendar days', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-17T04:00:00.000Z'))
+
+    const wrapper = await mountReports()
+    const params = { dateRange: '2026-12-11,2026-12-17' }
+
+    const datePicker = wrapper.findComponent(DatePickerStub)
+    expect(datePicker.props('modelValue')).toEqual(['2026-12-11', '2026-12-17'])
+    expect(datePicker.props('type')).toBe('daterange')
+    expect(datePicker.props('rangeSeparator')).toBe('至')
+    expect(getTransferReport).toHaveBeenLastCalledWith(params)
+    expect(getConsumptionReport).toHaveBeenLastCalledWith(params)
+    expect(getChangesByItem).toHaveBeenLastCalledWith(params)
+  })
+
+  it('keeps the range calendar open after selecting the start date', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-17T04:00:00.000Z'))
+    const wrapper = await mountReports({ realDatePicker: true })
+    const dateRangeInput = wrapper.find('.el-date-editor')
+
+    await dateRangeInput.trigger('click')
+    await flushPromises()
+    const calendar = document.body.querySelector('.el-date-range-picker')
+    expect(calendar).not.toBeNull()
+
+    const leftCalendar = calendar!.querySelector('.el-picker-panel__content')
+    const dateCells = leftCalendar!.querySelectorAll('table tbody td.available')
+    const firstDate = dateCells[0]
+    const secondDate = dateCells[1]
+    expect(firstDate).not.toBeNull()
+    expect(secondDate).not.toBeNull()
+    const clickDate = (cell: Element) => {
+      cell.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+      cell.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+      cell.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    }
+    clickDate(firstDate!)
+    await flushPromises()
+
+    expect(document.body.querySelector('.el-date-range-picker')).not.toBeNull()
+    clickDate(secondDate!)
+    await flushPromises()
+    expect(getTransferReport).toHaveBeenLastCalledWith(expect.objectContaining({
+      dateRange: expect.stringMatching(/^\d{4}-\d{2}-\d{2},\d{4}-\d{2}-\d{2}$/),
+    }))
+  })
+
+  it('uses one normalized custom date range for all period-based endpoints', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-17T04:00:00.000Z'))
+    const wrapper = await mountReports()
+
+    const datePicker = wrapper.findComponent(DatePickerStub)
+    datePicker.vm.$emit('update:modelValue', ['2026-12-12', '2026-12-15'])
+    await flushPromises()
+
+    const params = { dateRange: '2026-12-12,2026-12-15' }
+    expect(getTransferReport).toHaveBeenLastCalledWith(params)
+    expect(getConsumptionReport).toHaveBeenLastCalledWith(params)
+    expect(getChangesByItem).toHaveBeenLastCalledWith(params)
+  })
+
+  it('blocks reversed custom ranges and clears data that could be exported as current', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-17T04:00:00.000Z'))
+    const wrapper = await mountReports()
+
+    vi.mocked(getTransferReport).mockClear()
+    wrapper.findComponent(DatePickerStub).vm.$emit('update:modelValue', ['2026-12-18', '2026-12-17'])
+    await flushPromises()
+
+    expect(getTransferReport).not.toHaveBeenCalled()
+    expect(wrapper.find('[role="alert"]').text()).toContain('开始日期不能晚于结束日期')
+    expect(wrapper.find('.btn-export').attributes('disabled')).toBeDefined()
+  })
+
+  it('shows date API errors and prevents exporting previous-range results', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-17T04:00:00.000Z'))
+    const wrapper = await mountReports()
+    vi.mocked(getTransferReport).mockRejectedValueOnce(new Error('日期范围请求失败'))
+
+    wrapper.findComponent(DatePickerStub).vm.$emit('update:modelValue', ['2026-12-18', '2026-12-31'])
+    await flushPromises()
+
+    expect(wrapper.find('[role="alert"]').text()).toContain('日期范围请求失败')
+    expect(wrapper.find('.btn-export').attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).not.toContain('分公司A')
   })
 
   it('指标卡全接真数据：库存不足 3、总值增速 12.5%，无 +12.3%/+2.1% 假角标', async () => {
@@ -110,23 +243,80 @@ describe('Reports 报表页真实数据契约（P3 刀二）', () => {
     expect(legend[0].text()).toContain('8')
   })
 
-  it('月度趋势按流水正确分桶聚合，无假数据 fallback', async () => {
+  it('最近七天趋势逐日分桶并补齐没有流水的日期', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-08-03T04:00:00.000Z'))
     _mockAll({
       transfers: [
         { id: 't1', date: '2026-08-01', docNumber: 'CG1', assetCode: 'A', assetName: 'x', quantity: 5, status: '已通过', actionType: 'purchase', fromBranch: '甲', toBranch: '乙', operator: '张三' },
-        { id: 't2', date: '2026-08-03', docNumber: 'LY1', assetCode: 'A', assetName: 'x', quantity: 2, status: '已通过', actionType: 'assign', fromBranch: '甲', toBranch: '乙', operator: '李四' },
+        { id: 't2', date: '2026-08-01', docNumber: 'GH1', assetCode: 'A', assetName: 'x', quantity: 3, status: '已通过', actionType: 'return', fromBranch: '甲', toBranch: '乙', operator: '王五' },
+        { id: 't3', date: '2026-08-03', docNumber: 'LY1', assetCode: 'A', assetName: 'x', quantity: 2, status: '已通过', actionType: 'assign', fromBranch: '甲', toBranch: '乙', operator: '李四' },
+        { id: 't4', date: '2026-10-03', docNumber: 'OUT-OF-RANGE', assetCode: 'A', assetName: 'x', quantity: 99, status: '已通过', actionType: 'purchase', fromBranch: '甲', toBranch: '乙', operator: '测试' },
       ],
     })
     const wrapper = await mountReports()
-    // 一个月份组：入库 5、出库 2、调拨 0（柱高按比例，无法直接读数值——断言组数与无空态）
-    expect(wrapper.findAll('.trend-group')).toHaveLength(1)
-    expect(wrapper.text()).not.toContain('2026-01') // 旧示例数据月份不再出现
+    const groups = wrapper.findAll('.trend-group')
+    expect(groups).toHaveLength(7)
+    expect(groups[0].find('.trend-label').text()).toBe('07/28')
+    expect(groups[6].find('.trend-label').text()).toBe('08/03')
+    expect(groups[4].find('.trend-bar.inbound').attributes('style')).toContain('height: 8%')
+    expect(groups[4].find('.trend-bar.outbound').attributes('style')).toContain('height: 0%')
+    expect(wrapper.text()).not.toContain('2026-01')
   })
 
-  it('无流水时趋势展示空态而非示例数据', async () => {
+  it('无流水时趋势仍展示七个零值日期并显示空态', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-17T04:00:00.000Z'))
     const wrapper = await mountReports()
     expect(wrapper.text()).toContain('暂无流水数据')
-    expect(wrapper.findAll('.trend-group')).toHaveLength(0)
+    expect(wrapper.findAll('.trend-group')).toHaveLength(7)
+  })
+
+  it('aggregates ranges longer than 31 days by month', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-17T04:00:00.000Z'))
+    _mockAll({
+      transfers: [
+        { id: 't1', date: '2026-01-15', quantity: 5, actionType: 'purchase' },
+        { id: 't2', date: '2026-12-15', quantity: 2, actionType: 'assign' },
+      ],
+    })
+    const wrapper = await mountReports()
+
+    wrapper.findComponent(DatePickerStub).vm.$emit('update:modelValue', ['2026-01-01', '2026-12-17'])
+    await flushPromises()
+
+    expect(wrapper.findAll('.trend-group').map(group => group.find('.trend-label').text())).toEqual(['1月', '12月'])
+  })
+
+  it('exports the same filtered changes dataset used by the active tab', async () => {
+    vi.mocked(getChangesByItem).mockResolvedValue({
+      data: {
+        columns: ['入库', '领用', '归还', '调拨', '回收'],
+        results: [
+          { itemId: 'i1', code: 'FILTERED-ITEM', name: '筛选品目', unit: '台', cols: { 入库: 2, 领用: 0, 归还: 0, 调拨: 0, 回收: 0 } },
+        ],
+      },
+    } as any)
+    const wrapper = await mountReports()
+    const tab = wrapper.findAll('.tab-btn').find(b => b.text() === '变动明细')
+    await tab!.trigger('click')
+    await wrapper.find('.btn-export').trigger('click')
+    await flushPromises()
+
+    expect(vi.mocked(XLSX.utils.json_to_sheet)).toHaveBeenCalledWith([
+      {
+        序号: 1,
+        品目编号: 'FILTERED-ITEM',
+        品目名称: '筛选品目',
+        单位: '台',
+        入库: 2,
+        领用: 0,
+        归还: 0,
+        调拨: 0,
+        回收: 0,
+      },
+    ])
   })
 
   it('变动明细 tab 按品目聚合渲染（不再逐单据行）', async () => {

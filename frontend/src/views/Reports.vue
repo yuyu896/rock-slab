@@ -7,6 +7,11 @@ import { formatMoney } from '@/utils/format'
 import { ElMessage } from 'element-plus'
 import { TRANSFER_TYPES } from '@/constants'
 import type { ReportOverview, BranchStat, StatusStat, CategoryStat, TransferReportRow, ConsumptionReport } from '@/types'
+import {
+  addCalendarDays,
+  getReportDateRange,
+  getShanghaiDate,
+} from '@/utils/reportDateRange'
 
 const router = useRouter()
 
@@ -20,8 +25,20 @@ const selectedBranches = ref<string[]>([])
 // 报表类型
 const reportType = ref<'overview' | 'branch' | 'category' | 'changeDetails' | 'consumables'>('overview')
 
-// 时间范围（仅作用于单据层指标/流水；台账数量为时点快照）
-const dateRange = ref('month')
+// 期间类报表使用明确日期区间，台账指标仍为当前快照
+const initialToday = getShanghaiDate()
+const selectedDateRange = ref<[string, string] | null>([
+  addCalendarDays(initialToday, -6),
+  initialToday,
+])
+const activeDateRange = computed(() => getReportDateRange(
+  selectedDateRange.value?.[0] ?? '',
+  selectedDateRange.value?.[1] ?? '',
+))
+const dateRangeError = computed(() => !activeDateRange.value
+  ? '请选择有效的开始日期和结束日期，且开始日期不能晚于结束日期。'
+  : '')
+const reportError = ref('')
 
 // 加载状态
 const loading = ref(false)
@@ -39,8 +56,9 @@ const categoryStats = ref<CategoryStat[]>([])
 // 状态统计
 const statusStats = ref<StatusStat[]>([])
 
-// 月度趋势
-const monthlyTrend = ref<{ month: string; inbound: number; outbound: number; transfer: number }[]>([])
+// 短区间按日、长区间按月展示趋势
+const trendUnit = ref<'day' | 'month'>('day')
+const monthlyTrend = ref<{ period: string; inbound: number; outbound: number; transfer: number }[]>([])
 
 // 变动明细数据
 const transferDetails = ref<TransferReportRow[]>([])
@@ -55,21 +73,6 @@ const consumptionHeaders = computed(() => [
   '合计',
 ])
 
-/** 页顶时间预设换算为具体区间（后端只解析 YYYY-MM-DD,YYYY-MM-DD）；custom 不限 */
-function consumptionDateRange(): string | undefined {
-  const now = new Date()
-  const y = now.getFullYear()
-  const pad = (n: number) => String(n).padStart(2, '0')
-  const today = `${y}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
-  if (dateRange.value === 'month') return `${y}-${pad(now.getMonth() + 1)}-01,${today}`
-  if (dateRange.value === 'quarter') {
-    const qStart = Math.floor(now.getMonth() / 3) * 3 + 1
-    return `${y}-${pad(qStart)}-01,${today}`
-  }
-  if (dateRange.value === 'year') return `${y}-01-01,${today}`
-  return undefined
-}
-
 // 拉取当前用户数据范围内的分公司列表（下拉选项）
 async function fetchBranches() {
   try {
@@ -81,21 +84,36 @@ async function fetchBranches() {
 }
 
 // 获取报表数据
+let requestSequence = 0
+
+function clearReportData() {
+  overviewData.value = null
+  branchStats.value = []
+  categoryStats.value = []
+  statusStats.value = []
+  transferDetails.value = []
+  changesByItem.value = null
+  consumptionData.value = null
+  monthlyTrend.value = []
+}
+
 async function fetchReportData() {
+  const currentRequest = ++requestSequence
+  const range = activeDateRange.value
+  if (!range) {
+    clearReportData()
+    loading.value = false
+    reportError.value = ''
+    return
+  }
+
   loading.value = true
+  reportError.value = ''
+  clearReportData()
   try {
-    const params: Record<string, string> = { dateRange: dateRange.value }
+    const params: Record<string, string> = { dateRange: range.query }
     if (selectedBranches.value.length) {
       params.branches = selectedBranches.value.join(',')
-    }
-    // 消耗统计的时间筛选需具体区间（预设词后端不解析）
-    const consumptionParams = { ...params }
-    const consumptionRange = consumptionDateRange()
-    if (consumptionRange) consumptionParams.dateRange = consumptionRange
-    const changesRange = params.dateRange
-    const changesParams = {
-      dateRange: changesRange,
-      ...(params.branches ? { branches: params.branches } : {}),
     }
     const [overviewRes, branchRes, statusRes, transferRes, categoryRes, consumptionRes, changesRes] = await Promise.all([
       getOverview(params),
@@ -103,9 +121,10 @@ async function fetchReportData() {
       getByStatus(params),
       getTransferReport(params),
       getByCategory(params),
-      getConsumptionReport(consumptionParams),
-      getChangesByItem(changesParams),
+      getConsumptionReport(params),
+      getChangesByItem(params),
     ])
+    if (currentRequest !== requestSequence) return
     overviewData.value = overviewRes.data
     branchStats.value = branchRes.data
     categoryStats.value = categoryRes.data.filter(c => c.count > 0)
@@ -113,38 +132,62 @@ async function fetchReportData() {
     transferDetails.value = transferRes.data ?? []
     changesByItem.value = changesRes.data
     consumptionData.value = consumptionRes.data
-    buildMonthlyTrend(transferDetails.value)
+    buildMonthlyTrend(transferDetails.value, range)
   } catch (error) {
-    ElMessage.error(handleApiError(error))
+    if (currentRequest !== requestSequence) return
+    clearReportData()
+    reportError.value = handleApiError(error)
   } finally {
-    loading.value = false
+    if (currentRequest === requestSequence) loading.value = false
   }
 }
 
-// 从流水明细聚合月度趋势（按数量求和）：
+// 从流水明细聚合日期趋势（按数量求和）：
 // 入库 = 采购 + 归还（在库 +）；出库 = 领用 + 回收（在库/在用 −）；调拨 = 位移
-function buildMonthlyTrend(details: TransferReportRow[]) {
-  const monthMap: Record<string, { month: string; inbound: number; outbound: number; transfer: number }> = {}
-  for (const d of details) {
-    const month = (d.date || '').slice(0, 7)
-    if (!month) continue
-    if (!monthMap[month]) {
-      monthMap[month] = { month, inbound: 0, outbound: 0, transfer: 0 }
-    }
-    const qty = d.quantity || 0
-    if (d.actionType === 'purchase') {
-      monthMap[month].inbound += qty
-    } else if (d.actionType === 'assign' || d.actionType === 'recovery') {
-      monthMap[month].outbound += qty
-    } else if (d.actionType === 'transfer') {
-      monthMap[month].transfer += qty
+function buildMonthlyTrend(
+  details: TransferReportRow[],
+  range: { start: string; end: string; dayCount: number },
+) {
+  const useDailyBuckets = range.dayCount <= 31
+  const periodMap: Record<string, { period: string; inbound: number; outbound: number; transfer: number }> = {}
+  if (useDailyBuckets) {
+    for (let day = range.start; day <= range.end; day = addCalendarDays(day, 1)) {
+      periodMap[day] = { period: day, inbound: 0, outbound: 0, transfer: 0 }
     }
   }
-  monthlyTrend.value = Object.values(monthMap).sort((a, b) => a.month.localeCompare(b.month))
+
+  for (const d of details) {
+    const date = d.date || ''
+    if (!date || date < range.start || date > range.end) continue
+    const period = useDailyBuckets ? date : date.slice(0, 7)
+    if (!period) continue
+    if (!periodMap[period]) {
+      periodMap[period] = { period, inbound: 0, outbound: 0, transfer: 0 }
+    }
+    const qty = d.quantity || 0
+    if (d.actionType === 'purchase' || d.actionType === 'return') {
+      periodMap[period].inbound += qty
+    } else if (d.actionType === 'assign' || d.actionType === 'recovery') {
+      periodMap[period].outbound += qty
+    } else if (d.actionType === 'transfer') {
+      periodMap[period].transfer += qty
+    }
+  }
+  trendUnit.value = useDailyBuckets ? 'day' : 'month'
+  monthlyTrend.value = Object.values(periodMap).sort((a, b) => a.period.localeCompare(b.period))
+}
+
+function trendLabel(period: string) {
+  if (trendUnit.value === 'day') return period.slice(5).replace('-', '/')
+  return `${Number(period.slice(5, 7))}月`
 }
 
 // 8.5: 导出报表为 Excel（列与页面表格一致）
 const exportReport = async () => {
+  if (loading.value || !activeDateRange.value || dateRangeError.value || reportError.value) {
+    return
+  }
+
   try {
     // 动态导入 xlsx 以避免影响打包体积
     const XLSX = await import('xlsx')
@@ -269,18 +312,19 @@ const maxTrendValue = computed(() => {
   return max > 0 ? Math.ceil(max / 100) * 100 : 100
 })
 
+const trendHasActivity = computed(() => monthlyTrend.value.some(
+  item => item.inbound > 0 || item.outbound > 0 || item.transfer > 0,
+))
+
 // 库存不足下钻：台账页仅不足筛选
 function goLowStock() {
   router.push('/assets/summary?sufficient=0')
 }
 
-// 监听时间范围 / 分公司筛选变化
-watch(dateRange, () => {
+// 监听期间、自定义日期 / 分公司筛选变化
+watch([selectedDateRange, selectedBranches], () => {
   fetchReportData()
-})
-watch(selectedBranches, () => {
-  fetchReportData()
-})
+}, { deep: true })
 
 // 初始化
 onMounted(() => {
@@ -298,30 +342,43 @@ onMounted(() => {
         <p class="page-desc">资产数据统计分析与可视化</p>
       </div>
       <div class="header-actions">
-        <select v-model="dateRange" class="range-select">
-          <option value="month">本月</option>
-          <option value="quarter">本季度</option>
-          <option value="year">本年度</option>
-          <option value="custom">自定义</option>
-        </select>
-        <el-select
-          v-model="selectedBranches"
-          multiple
-          collapse-tags
-          collapse-tags-tooltip
-          filterable
-          clearable
-          placeholder="全部分公司"
-          class="branch-select"
-        >
-          <el-option
-            v-for="b in branchOptions"
-            :key="b.id"
-            :label="b.name"
-            :value="b.id"
+        <label class="filter-field date-field">
+          <span>日期范围</span>
+          <el-date-picker
+            v-model="selectedDateRange"
+            type="daterange"
+            range-separator="至"
+            format="YYYY-MM-DD"
+            value-format="YYYY-MM-DD"
+            :automatic-dropdown="true"
+            start-placeholder="开始日期"
+            end-placeholder="结束日期"
+            aria-label="开始日期和结束日期"
+            class="date-input"
           />
-        </el-select>
-        <button class="btn-export" @click="exportReport">
+        </label>
+        <div class="filter-field branch-filter">
+          <span>分公司</span>
+          <el-select
+            v-model="selectedBranches"
+            multiple
+            collapse-tags
+            collapse-tags-tooltip
+            filterable
+            clearable
+            placeholder="全部分公司"
+            aria-label="分公司"
+            class="branch-select"
+          >
+            <el-option
+              v-for="b in branchOptions"
+              :key="b.id"
+              :label="b.name"
+              :value="b.id"
+            />
+          </el-select>
+        </div>
+        <button class="btn-export" :disabled="loading || !!dateRangeError || !!reportError" @click="exportReport">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
             <polyline points="7 10 12 15 17 10"/>
@@ -330,6 +387,9 @@ onMounted(() => {
           导出报表
         </button>
       </div>
+    </div>
+    <div v-if="dateRangeError || reportError" role="alert" class="report-error">
+      {{ dateRangeError || reportError }}
     </div>
 
     <!-- 核心指标卡片 -->
@@ -343,12 +403,16 @@ onMounted(() => {
         <div class="metric-content">
           <span class="metric-value">{{ overviewData?.totalAssets.toLocaleString() }}</span>
           <span class="metric-label">资产总数</span>
+          <span class="metric-period">当前台账</span>
         </div>
-        <div class="metric-trend up">
+        <div class="metric-trend-column" title="本月与上月的采购数量比较">
+          <span class="metric-period">本月较上月</span>
+          <div class="metric-trend up">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/>
           </svg>
           +{{ overviewData?.growthRate ?? 0 }}%
+          </div>
         </div>
       </div>
 
@@ -362,12 +426,16 @@ onMounted(() => {
         <div class="metric-content">
           <span class="metric-value">{{ formatMoney(overviewData?.totalValue ?? 0) }}</span>
           <span class="metric-label">资产总值</span>
+          <span class="metric-period">全部已生效采购累计</span>
         </div>
-        <div class="metric-trend" :class="(overviewData?.valueGrowthRate ?? 0) >= 0 ? 'up' : 'down'">
+        <div class="metric-trend-column" title="本月与上月的采购金额比较">
+          <span class="metric-period">本月较上月</span>
+          <div class="metric-trend" :class="(overviewData?.valueGrowthRate ?? 0) >= 0 ? 'up' : 'down'">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/>
           </svg>
           {{ (overviewData?.valueGrowthRate ?? 0) >= 0 ? '+' : '' }}{{ overviewData?.valueGrowthRate ?? 0 }}%
+          </div>
         </div>
       </div>
 
@@ -381,6 +449,7 @@ onMounted(() => {
         <div class="metric-content">
           <span class="metric-value">{{ overviewData?.activeRate ?? 0 }}%</span>
           <span class="metric-label">使用率</span>
+          <span class="metric-period">当前台账</span>
         </div>
       </div>
 
@@ -395,6 +464,7 @@ onMounted(() => {
         <div class="metric-content">
           <span class="metric-value">{{ overviewData?.lowStockCount ?? 0 }}</span>
           <span class="metric-label">库存不足</span>
+          <span class="metric-period">当前台账</span>
         </div>
         <div class="metric-action">
           <button class="action-link" @click="goLowStock">立即查看</button>
@@ -407,7 +477,10 @@ onMounted(() => {
       <!-- 分公司资产排行 -->
       <div class="chart-card">
         <div class="chart-header">
-          <h3 class="chart-title">分公司资产排行</h3>
+          <div>
+            <h3 class="chart-title">分公司资产排行</h3>
+            <span class="chart-period">数量为当前台账，价值为累计采购金额</span>
+          </div>
           <div class="chart-tabs">
             <button class="chart-tab" :class="{ active: branchMetric === 'qty' }" @click="branchMetric = 'qty'">数量</button>
             <button class="chart-tab" :class="{ active: branchMetric === 'amount' }" @click="branchMetric = 'amount'">价值</button>
@@ -440,7 +513,7 @@ onMounted(() => {
       <!-- 资产分类分布 -->
       <div class="chart-card">
         <div class="chart-header">
-          <h3 class="chart-title">资产分类分布</h3>
+          <h3 class="chart-title">资产分类分布 <span class="chart-period">当前台账</span></h3>
         </div>
         <div class="chart-body">
           <div class="distribution-chart">
@@ -496,7 +569,7 @@ onMounted(() => {
       <!-- 资产状态分布 -->
       <div class="chart-card">
         <div class="chart-header">
-          <h3 class="chart-title">资产状态分布</h3>
+          <h3 class="chart-title">资产状态分布 <span class="chart-period">当前台账</span></h3>
         </div>
         <div class="chart-body">
           <div class="status-grid">
@@ -524,10 +597,15 @@ onMounted(() => {
         </div>
       </div>
 
-      <!-- 月度趋势 -->
+      <!-- 期间趋势 -->
       <div class="chart-card">
         <div class="chart-header">
-          <h3 class="chart-title">资产变动趋势</h3>
+          <div>
+            <h3 class="chart-title">资产变动趋势</h3>
+            <span v-if="activeDateRange" class="chart-period">
+              {{ activeDateRange.start }} 至 {{ activeDateRange.end }} · {{ trendUnit === 'day' ? '按日' : '按月' }}
+            </span>
+          </div>
           <div class="chart-legend">
             <span class="legend-dot inbound" />入库
             <span class="legend-dot outbound" />出库
@@ -543,14 +621,15 @@ onMounted(() => {
               <span>0</span>
             </div>
             <div class="trend-bars">
+              <div v-if="!trendHasActivity && monthlyTrend.length" class="chart-empty trend-empty">暂无流水数据</div>
               <div v-if="monthlyTrend.length === 0" class="chart-empty">暂无流水数据</div>
-              <div v-for="item in monthlyTrend" :key="item.month" class="trend-group">
+              <div v-for="item in monthlyTrend" :key="item.period" class="trend-group">
                 <div class="trend-bar-container">
                   <div class="trend-bar inbound" :style="{ height: ((item.inbound || 0) / maxTrendValue * 100) + '%' }" />
                   <div class="trend-bar outbound" :style="{ height: ((item.outbound || 0) / maxTrendValue * 100) + '%' }" />
                   <div class="trend-bar transfer" :style="{ height: ((item.transfer || 0) / maxTrendValue * 100) + '%' }" />
                 </div>
-                <span class="trend-label">{{ item.month.split('-')[1] }}月</span>
+                <span class="trend-label">{{ trendLabel(item.period) }}</span>
               </div>
             </div>
           </div>
@@ -746,7 +825,8 @@ onMounted(() => {
 .branch-table-wrap thead th { position: sticky; top: 0; z-index: 1; background: var(--color-bg-table-header); }
 
 .reports-page {
-  max-width: 1400px;
+  width: 100%;
+  max-width: 1600px;
   margin: 0 auto;
 }
 
@@ -778,48 +858,89 @@ onMounted(() => {
 
 .header-actions {
   display: flex;
-  gap: var(--space-3);
+  max-width: 100%;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-4);
 }
 
-.range-select {
-  height: 40px;
-  padding: 0 var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: 10px;
-  background: var(--color-bg-card);
-  font-size: var(--text-sm);
+.filter-field {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  flex-direction: column;
+  gap: var(--space-1);
 }
 
-/* 分公司多选下拉：与 .range-select / .btn-export 统一尺寸、边框、圆角、底色 */
-.branch-select {
-  width: 220px;
+.filter-field > span {
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+}
+
+.date-input {
+  width: 286px;
+  max-width: 100%;
+  --el-date-editor-daterange-width: 286px;
+  --el-input-height: 36px;
   --el-color-primary: var(--color-primary);
 }
-.branch-select :deep(.el-select__wrapper),
-.branch-select :deep(.el-input__wrapper) {
-  min-height: 40px;
-  border-radius: 10px;
-  background: var(--color-bg-card);
+
+.date-input.el-input__wrapper,
+.branch-select :deep(.el-select__wrapper) {
+  box-sizing: border-box;
+  height: 36px;
+  min-height: 36px;
+  border-radius: 6px;
+  background: var(--color-bg-page);
   box-shadow: 0 0 0 1px var(--color-border) inset;
-  font-size: var(--text-sm);
   transition: box-shadow 0.2s;
 }
+
+.date-input.el-input__wrapper:hover,
+.date-input.el-input__wrapper.is-active,
 .branch-select :deep(.el-select__wrapper:hover),
-.branch-select :deep(.el-input__wrapper:hover),
-.branch-select :deep(.el-select__wrapper.is-focused),
-.branch-select :deep(.el-input__wrapper.is-focused) {
+.branch-select :deep(.el-select__wrapper.is-focused) {
   box-shadow: 0 0 0 1px var(--color-primary) inset;
+}
+
+.date-input.el-input__wrapper {
+  padding: 0 var(--space-3);
+}
+
+.date-input :deep(.el-range-input) {
+  color: var(--color-text-primary);
+  font-size: var(--text-sm);
+}
+
+.date-input :deep(.el-range-separator) {
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+}
+
+.report-error {
+  margin: calc(-1 * var(--space-3)) 0 var(--space-4);
+  color: var(--color-danger);
+  font-size: var(--text-sm);
+}
+
+.branch-select {
+  width: 220px;
+  max-width: 100%;
+  --el-color-primary: var(--color-primary);
+}
+.branch-select :deep(.el-select__wrapper) {
+  font-size: var(--text-sm);
 }
 
 .btn-export {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  height: 40px;
+  height: 36px;
   padding: 0 var(--space-5);
-  background: var(--color-bg-card);
+  background: var(--color-bg-page);
   border: 1px solid var(--color-border);
-  border-radius: 10px;
+  border-radius: 6px;
   font-size: var(--text-sm);
   cursor: pointer;
 }
@@ -827,6 +948,11 @@ onMounted(() => {
 .btn-export svg {
   width: 18px;
   height: 18px;
+}
+
+.btn-export:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 
 /* 指标卡片 */
@@ -895,6 +1021,19 @@ onMounted(() => {
   font-size: var(--text-sm);
   color: var(--color-text-tertiary);
   margin-top: var(--space-1);
+}
+
+.metric-period {
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  line-height: 1.35;
+}
+
+.metric-trend-column {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-1);
 }
 
 .metric-trend {
@@ -966,6 +1105,14 @@ onMounted(() => {
   font-size: var(--text-base);
   font-weight: 600;
   margin: 0;
+}
+
+.chart-period {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  font-weight: 400;
 }
 
 .chart-tabs {
@@ -1237,6 +1384,16 @@ onMounted(() => {
   justify-content: space-around;
   align-items: flex-end;
   border-bottom: 1px solid var(--color-border);
+  position: relative;
+}
+
+.trend-empty {
+  position: absolute;
+  top: 35%;
+  left: 0;
+  z-index: 1;
+  padding: 0;
+  pointer-events: none;
 }
 
 .trend-group {

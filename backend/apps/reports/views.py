@@ -1,6 +1,10 @@
+import re
+from datetime import datetime
+
 from django.db.models import Count, Sum, Q
 from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from apps.assets.models import AssetStock
@@ -76,21 +80,32 @@ def _parse_selected_branches(params):
     return selected or None
 
 
-def _get_date_range_filter(params):
-    """Parse optional dateRange param (format: 'YYYY-MM-DD,YYYY-MM-DD') into date filters."""
-    date_range = params.get('dateRange')
-    filters = {}
-    if date_range:
-        try:
-            start_str, end_str = date_range.split(',')
-            from datetime import datetime
-            start = datetime.strptime(start_str.strip(), '%Y-%m-%d').date()
-            end = datetime.strptime(end_str.strip(), '%Y-%m-%d').date()
-            filters['入库日期__gte'] = start
-            filters['入库日期__lte'] = end
-        except (ValueError, AttributeError):
-            pass
-    return filters
+def _parse_report_date_range(params):
+    """Parse an optional inclusive dateRange or reject malformed input."""
+    raw = params.get('dateRange')
+    if raw is None:
+        return None
+
+    value = raw.strip()
+    if not re.fullmatch(r'\d{4}-\d{2}-\d{2},\d{4}-\d{2}-\d{2}', value):
+        raise ValidationError({
+            'dateRange': '日期范围格式应为 YYYY-MM-DD,YYYY-MM-DD。',
+        })
+
+    start_text, end_text = value.split(',')
+    try:
+        start = datetime.strptime(start_text, '%Y-%m-%d').date()
+        end = datetime.strptime(end_text, '%Y-%m-%d').date()
+    except ValueError as error:
+        raise ValidationError({
+            'dateRange': '日期范围包含无效日期。',
+        }) from error
+
+    if start > end:
+        raise ValidationError({
+            'dateRange': '开始日期不能晚于结束日期。',
+        })
+    return start, end
 
 
 @api_view(['GET'])
@@ -115,6 +130,7 @@ def branches(request):
 @permission_classes([IsAuthenticated, ViewDashboardSummaryPermission])
 def overview(request):
     """报表概览（P1 台账口径）：总量=台账三列之和，购入金额=已生效采购单合计。"""
+    _parse_report_date_range(request.query_params)
     selected = _parse_selected_branches(request.query_params)
     ledger = AssetStock.objects.all()
     ledger = _scope_queryset(
@@ -188,6 +204,7 @@ def overview(request):
 @permission_classes([IsAuthenticated, ViewDashboardSummaryPermission])
 def by_branch(request):
     """按分公司统计：数量=台账三列（时点快照），金额=已生效采购单明细行（入库分公司归属）。"""
+    _parse_report_date_range(request.query_params)
     selected = _parse_selected_branches(request.query_params)
     ledger = AssetStock.objects.all()
     ledger = _scope_queryset(
@@ -261,16 +278,13 @@ def changes_by_item(request):
         transfer_fields=('transfer__from_branch', 'transfer__to_branch'),
         selected_branches=selected,
     )
-    date_range = request.query_params.get('dateRange')
+    date_range = _parse_report_date_range(request.query_params)
     if date_range:
-        try:
-            start_str, end_str = date_range.split(',')
-            lines = lines.filter(
-                transfer__调拨日期__gte=start_str.strip(),
-                transfer__调拨日期__lte=end_str.strip(),
-            )
-        except (ValueError, AttributeError):
-            pass
+        start, end = date_range
+        lines = lines.filter(
+            transfer__调拨日期__gte=start,
+            transfer__调拨日期__lte=end,
+        )
 
     ACTION_COLS = {
         'purchase': '入库', 'assign': '领用',
@@ -307,6 +321,7 @@ def changes_by_item(request):
 @permission_classes([IsAuthenticated, ViewDashboardSummaryPermission])
 def by_status(request):
     """按状态统计（台账三列口径：在库/在用/回收库）。"""
+    _parse_report_date_range(request.query_params)
     selected = _parse_selected_branches(request.query_params)
     ledger = AssetStock.objects.all()
     ledger = _scope_queryset(
@@ -335,6 +350,7 @@ def by_status(request):
 @permission_classes([IsAuthenticated, ViewReportsPermission])
 def by_category(request):
     """按资产类目统计（台账总量口径，联品目字典）。"""
+    _parse_report_date_range(request.query_params)
     selected = _parse_selected_branches(request.query_params)
     ledger = AssetStock.objects.select_related('item').all()
     ledger = _scope_queryset(
@@ -378,16 +394,13 @@ def consumables(request):
         transfer_fields=('transfer__from_branch',), selected_branches=selected,
     )
 
-    date_range = request.query_params.get('dateRange')
+    date_range = _parse_report_date_range(request.query_params)
     if date_range:
-        try:
-            start_str, end_str = date_range.split(',')
-            lines = lines.filter(
-                transfer__调拨日期__gte=start_str.strip(),
-                transfer__调拨日期__lte=end_str.strip(),
-            )
-        except (ValueError, AttributeError):
-            pass
+        start, end = date_range
+        lines = lines.filter(
+            transfer__调拨日期__gte=start,
+            transfer__调拨日期__lte=end,
+        )
 
     stats = (
         lines
@@ -447,16 +460,13 @@ def transfers(request):
         transfer_fields=('from_branch', 'to_branch'), selected_branches=selected,
     )
 
-    date_range = request.query_params.get('dateRange')
+    date_range = _parse_report_date_range(request.query_params)
     if date_range:
-        try:
-            start_str, end_str = date_range.split(',')
-            queryset = queryset.filter(
-                调拨日期__gte=start_str.strip(),
-                调拨日期__lte=end_str.strip(),
-            )
-        except (ValueError, AttributeError):
-            pass
+        start, end = date_range
+        queryset = queryset.filter(
+            调拨日期__gte=start,
+            调拨日期__lte=end,
+        )
 
     # Filter by approval status
     status_filter = request.query_params.get('status')

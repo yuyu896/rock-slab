@@ -505,7 +505,8 @@ onMounted(() => {
 
 <style scoped>
 .category-page {
-  max-width: 1400px;
+  width: 100%;
+  max-width: 1600px;
   margin: 0 auto;
 }
 
