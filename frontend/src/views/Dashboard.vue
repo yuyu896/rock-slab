@@ -306,91 +306,87 @@ onMounted(() => {
     </div>
 
     <div class="main-grid">
-      <div class="main-column main-column-left">
-        <div class="card distribution-card">
-          <div class="card-header">
-            <h3 class="card-title">资产状态分布</h3>
-          </div>
-          <div class="card-body">
-            <div class="distribution-list">
-              <div v-for="item in categoryDistribution" :key="item.status" class="distribution-item">
-                <div class="distribution-header">
-                  <span class="distribution-name">{{ item.status }}</span>
-                  <span class="distribution-value">{{ item.count.toLocaleString() }}</span>
-                </div>
-                <div class="distribution-bar">
-                  <div class="distribution-fill" :style="{ width: totalCategoryValue ? (item.count / totalCategoryValue * 100) + '%' : '0%', background: statusColors[item.status] || 'var(--color-primary-500)' }" />
-                </div>
-                <span class="distribution-percent">{{ totalCategoryValue ? (item.count / totalCategoryValue * 100).toFixed(1) : 0 }}%</span>
+      <div class="card distribution-card">
+        <div class="card-header">
+          <h3 class="card-title">资产状态分布</h3>
+        </div>
+        <div class="card-body">
+          <div class="distribution-list">
+            <div v-for="item in categoryDistribution" :key="item.status" class="distribution-item">
+              <div class="distribution-header">
+                <span class="distribution-name">{{ item.status }}</span>
+                <span class="distribution-value">{{ item.count.toLocaleString() }}</span>
               </div>
+              <div class="distribution-bar">
+                <div class="distribution-fill" :style="{ width: totalCategoryValue ? (item.count / totalCategoryValue * 100) + '%' : '0%', background: statusColors[item.status] || 'var(--color-primary-500)' }" />
+              </div>
+              <span class="distribution-percent">{{ totalCategoryValue ? (item.count / totalCategoryValue * 100).toFixed(1) : 0 }}%</span>
             </div>
           </div>
         </div>
+      </div>
 
-        <div v-if="canViewReports" class="card branches-card">
-          <div class="card-header">
-            <h3 class="card-title">分公司资产排行</h3>
-            <a class="card-link" @click="goToReports">查看更多</a>
+      <div v-if="canReadTransfers || canAccessInventory" class="card tasks-card">
+        <div class="card-header">
+          <h3 class="card-title">待处理事项</h3>
+          <a v-if="firstTransferListPath" class="card-link" @click="goToTransferList">查看全部</a>
+        </div>
+        <div class="card-body">
+          <div class="tasks-list">
+            <div v-for="task in pendingTasks" :key="task.id" class="task-item" @click="handleTask(task)">
+              <div class="task-indicator" :style="{ background: getTaskTypeColor(task.type) }" />
+              <div class="task-content">
+                <div class="task-type">{{ task.type }}</div>
+                <div class="task-title">{{ task.title }}</div>
+                <div class="task-meta"><span>{{ task.submitter }}</span><span class="dot">·</span><span>{{ task.time }}</span></div>
+              </div>
+              <button class="task-action" @click.stop="handleTask(task)">处理</button>
+            </div>
+            <div v-if="pendingTasks.length === 0" class="tasks-empty">
+              <span>暂无待处理事项</span>
+            </div>
           </div>
-          <div class="card-body">
-            <div class="branches-list">
-              <div v-for="(branch, index) in branchStats" :key="branch.name" class="branch-item">
-                <span class="branch-rank" :class="{ top: index < 3 }">{{ index + 1 }}</span>
-                <div class="branch-info">
-                  <span class="branch-name">{{ branch.name }}</span>
-                  <div class="branch-bar"><div class="branch-fill" :style="{ width: (branch.value / maxBranchValue * 100) + '%' }" /></div>
-                </div>
-                <div class="branch-stats">
-                  <span class="branch-total">{{ branch.value.toLocaleString() }}</span>
-                  <span class="branch-active">占比 {{ branch.percentage }}%</span>
-                </div>
+        </div>
+      </div>
+
+      <div v-if="canViewReports" class="card branches-card">
+        <div class="card-header">
+          <h3 class="card-title">分公司资产排行</h3>
+          <a class="card-link" @click="goToReports">查看更多</a>
+        </div>
+        <div class="card-body">
+          <div class="branches-list">
+            <div v-for="(branch, index) in branchStats" :key="branch.name" class="branch-item">
+              <span class="branch-rank" :class="{ top: index < 3 }">{{ index + 1 }}</span>
+              <div class="branch-info">
+                <span class="branch-name">{{ branch.name }}</span>
+                <div class="branch-bar"><div class="branch-fill" :style="{ width: (branch.value / maxBranchValue * 100) + '%' }" /></div>
+              </div>
+              <div class="branch-stats">
+                <span class="branch-total">{{ branch.value.toLocaleString() }}</span>
+                <span class="branch-active">占比 {{ branch.percentage }}%</span>
               </div>
             </div>
           </div>
         </div>
       </div>
 
-      <div class="main-column main-column-right">
-        <div v-if="canReadTransfers || canAccessInventory" class="card tasks-card">
-          <div class="card-header">
-            <h3 class="card-title">待处理事项</h3>
-            <a v-if="firstTransferListPath" class="card-link" @click="goToTransferList">查看全部</a>
-          </div>
-          <div class="card-body">
-            <div class="tasks-list">
-              <div v-for="task in pendingTasks" :key="task.id" class="task-item" @click="handleTask(task)">
-                <div class="task-indicator" :style="{ background: getTaskTypeColor(task.type) }" />
-                <div class="task-content">
-                  <div class="task-type">{{ task.type }}</div>
-                  <div class="task-title">{{ task.title }}</div>
-                  <div class="task-meta"><span>{{ task.submitter }}</span><span class="dot">·</span><span>{{ task.time }}</span></div>
-                </div>
-                <button class="task-action" @click.stop="handleTask(task)">处理</button>
-              </div>
-              <div v-if="pendingTasks.length === 0" class="tasks-empty">
-                <span>暂无待处理事项</span>
-              </div>
-            </div>
-          </div>
+      <div v-if="canViewReports && categoryStats.length > 0" class="card category-card">
+        <div class="card-header">
+          <h3 class="card-title">资产类目分布</h3>
+          <a class="card-link" @click="goToReports">查看详情</a>
         </div>
-
-        <div v-if="canViewReports && categoryStats.length > 0" class="card category-card">
-          <div class="card-header">
-            <h3 class="card-title">资产类目分布</h3>
-            <a class="card-link" @click="goToReports">查看详情</a>
-          </div>
-          <div class="card-body">
-            <div class="distribution-list">
-              <div v-for="item in categoryStats" :key="item.category" class="distribution-item">
-                <div class="distribution-header">
-                  <span class="distribution-name">{{ item.category }}</span>
-                  <span class="distribution-value">{{ item.count.toLocaleString() }}</span>
-                </div>
-                <div class="distribution-bar">
-                  <div class="distribution-fill" :style="{ width: totalAssetCategoryValue ? (item.count / totalAssetCategoryValue * 100) + '%' : '0%', background: categoryColors[item.category] || 'var(--color-primary-500)' }" />
-                </div>
-                <span class="distribution-percent">{{ totalAssetCategoryValue ? (item.count / totalAssetCategoryValue * 100).toFixed(1) : 0 }}%</span>
+        <div class="card-body">
+          <div class="distribution-list">
+            <div v-for="item in categoryStats" :key="item.category" class="distribution-item">
+              <div class="distribution-header">
+                <span class="distribution-name">{{ item.category }}</span>
+                <span class="distribution-value">{{ item.count.toLocaleString() }}</span>
               </div>
+              <div class="distribution-bar">
+                <div class="distribution-fill" :style="{ width: totalAssetCategoryValue ? (item.count / totalAssetCategoryValue * 100) + '%' : '0%', background: categoryColors[item.category] || 'var(--color-primary-500)' }" />
+              </div>
+              <span class="distribution-percent">{{ totalAssetCategoryValue ? (item.count / totalAssetCategoryValue * 100).toFixed(1) : 0 }}%</span>
             </div>
           </div>
         </div>
@@ -446,8 +442,7 @@ onMounted(() => {
 .stat-arrow { width: 32px; height: 32px; border-radius: 8px; background: var(--color-bg-elevated); display: flex; align-items: center; justify-content: center; color: var(--color-text-tertiary); }
 .stat-arrow svg { width: 18px; height: 18px; }
 .stat-badge { background: oklch(0.92 0.10 25); color: var(--color-danger); font-size: var(--text-xs); font-weight: 600; padding: var(--space-1) var(--space-2); border-radius: 6px; }
-.main-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: var(--space-4); margin-bottom: var(--space-6); }
-.main-column { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+.main-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); margin-bottom: var(--space-6); }
 .card { background: var(--color-bg-card); border-radius: 12px; border: 1px solid var(--color-border); }
 .card-header { display: flex; justify-content: space-between; align-items: center; padding: var(--space-4) var(--space-5); border-bottom: 1px solid var(--color-border); }
 .card-title { font-size: var(--text-base); font-weight: 600; color: var(--color-text-primary); margin: 0; }
@@ -504,11 +499,6 @@ onMounted(() => {
   .welcome-qr-inline { margin-right: 0; }
   .stats-grid { grid-template-columns: repeat(2, 1fr); }
   .main-grid { grid-template-columns: 1fr; }
-  .main-column { display: contents; }
-  .distribution-card { order: 1; }
-  .tasks-card { order: 2; }
-  .branches-card { order: 3; }
-  .category-card { order: 4; }
 }
 @media (max-width: 768px) { .welcome-section { flex-direction: column; align-items: flex-start; gap: var(--space-4); } .welcome-qr-inline { flex-direction: column; gap: var(--space-4); margin-right: 0; } .stats-grid { grid-template-columns: 1fr; } }
 </style>

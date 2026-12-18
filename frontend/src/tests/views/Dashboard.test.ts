@@ -61,7 +61,7 @@ describe('Dashboard 工作台类目统计和卡片布局', () => {
     state.getInventoryTasks.mockResolvedValue({ data: { count: 0, results: [] } })
   })
 
-  it('有报表权限时请求并展示接口返回的类目统计，卡片按左右纵列分组', async () => {
+  it('有报表权限时请求并展示接口返回的类目统计，四张卡片按两行顺序排列', async () => {
     state.permissions = ['view_assignment', 'view_reports']
 
     const wrapper = await mountDashboard()
@@ -69,12 +69,10 @@ describe('Dashboard 工作台类目统计和卡片布局', () => {
     expect(state.getByCategory).toHaveBeenCalledTimes(1)
     expect(wrapper.find('.category-card').text()).toContain('固定资产类')
     expect(wrapper.find('.category-card').text()).toContain('30')
-    expect(wrapper.findAll('.main-column-left .card-title').map(title => title.text())).toEqual([
-      '资产状态分布', '分公司资产排行',
+    expect(wrapper.findAll('.main-grid > .card .card-title').map(title => title.text())).toEqual([
+      '资产状态分布', '待处理事项', '分公司资产排行', '资产类目分布',
     ])
-    expect(wrapper.findAll('.main-column-right .card-title').map(title => title.text())).toEqual([
-      '待处理事项', '资产类目分布',
-    ])
+    expect(wrapper.findAll('.main-grid > .card')).toHaveLength(4)
     expect(wrapper.find('.activity-section').exists()).toBe(true)
   })
 
@@ -86,6 +84,22 @@ describe('Dashboard 工作台类目统计和卡片布局', () => {
     expect(wrapper.find('.branches-card').exists()).toBe(false)
     expect(wrapper.find('.distribution-card').exists()).toBe(true)
     expect(wrapper.find('.tasks-card').exists()).toBe(true)
+    expect(wrapper.findAll('.main-grid > .card .card-title').map(title => title.text())).toEqual([
+      '资产状态分布', '待处理事项',
+    ])
+  })
+
+  it('没有流转或盘点查看权限时自动移除待办卡片，后续卡片顺序补位', async () => {
+    state.permissions = ['view_reports']
+
+    const wrapper = await mountDashboard()
+
+    expect(state.getTransfers).not.toHaveBeenCalled()
+    expect(state.getInventoryTasks).not.toHaveBeenCalled()
+    expect(wrapper.find('.tasks-card').exists()).toBe(false)
+    expect(wrapper.findAll('.main-grid > .card .card-title').map(title => title.text())).toEqual([
+      '资产状态分布', '分公司资产排行', '资产类目分布',
+    ])
   })
 
   it('类目结果为空时省略类目卡片', async () => {
@@ -98,6 +112,9 @@ describe('Dashboard 工作台类目统计和卡片布局', () => {
     expect(wrapper.find('.category-card').exists()).toBe(false)
     expect(wrapper.find('.distribution-card').exists()).toBe(true)
     expect(wrapper.find('.branches-card').exists()).toBe(true)
+    expect(wrapper.findAll('.main-grid > .card .card-title').map(title => title.text())).toEqual([
+      '资产状态分布', '待处理事项', '分公司资产排行',
+    ])
   })
 
   it('类目请求失败时不影响其他工作台内容', async () => {
