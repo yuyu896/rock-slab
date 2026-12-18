@@ -8,7 +8,28 @@
 
 | 项目 | 已核实状态 |
 |---|---|
-| 部署提交 | `a8023154bea0e6da8367aebc17a6d391c0c41db2`，与生产 `/root/rock-slab/.deployed_commit` 和 Git `HEAD` 一致 |
+| 部署提交 | `dd8bad1704fa159b4eb0e5343ff46eb3e56f2829`，与生产 `/root/rock-slab/.deployed_commit` 和 Git `HEAD` 一致 |
+| 发布范围 | 工作台前端静态资源；没有后端代码、数据库结构或业务数据变更 |
+| 工作台资源 | 主入口 `index-CEJ-sOY7.js`、`index-BR5Ghq0a.css`；工作台 `Dashboard-Cr8ob6eZ.js`、`Dashboard-Bia3HIIp.css` |
+| 页面调整 | 桌面四张卡片按两行两列排列，同一行高度和左右边缘对齐；窄屏按资产状态、待办、分公司排行、资产类目顺序单列显示 |
+| 生产前端备份 | `/root/rock-slab-releases/20261218T091012Z-dd8bad1/previous-frontend.tar.gz`，1,490,110 字节，SHA-256 `97fc7271ce9576e4355c6511486c8f5834b518fb779464264402b23e63ecc626`，gzip 完整性检查通过 |
+| 回滚入口 | `/root/rock-slab-releases/20261218T091012Z-dd8bad1/previous-index.html`，SHA-256 `ec6d6306b2a8f1763049a619308326b329899c0ca54eda60e443882a07d30e4e` |
+| 线上验证 | 首页入口 SHA-256 为 `65801fcb845190d67d6915e7d83bd01bd553e5b36ba32676be850accde145503`；入口依赖与工作台 JS/CSS 返回 200，内容哈希与候选构建一致；`/api/health/` 返回 `{"status": "ok"}` |
+| 浏览器验证 | 1440px 桌面和 390px 窄屏均正常渲染；桌面两行卡片边缘对齐，窄屏无横向溢出；无页面或脚本错误。12 个 API GET 全部用合成数据拦截，没有发出非 GET 请求 |
+| 后端 | 容器状态 `healthy`，镜像 `sha256:52510858e8bc0780c89e27eee1c8ebc44b888062c9ed9b47760d7b44815a2c66`；本次未重启后端或重载 Nginx |
+| 数据库 | 未执行迁移或业务数据写入；未上传本地数据库、媒体文件或环境配置 |
+| 测试与构建 | 生产侧工作台测试 5 项通过，TypeScript 检查和 Vite 构建通过。构建提示有超过 500 KB 的代码块 |
+| 部署保留文件 | 生产未跟踪的 `delete_instances_prod.py` 与 `nginx/rock-slab.conf` 保持原样 |
+
+本次为纯前端静态资源发布。先同步并校验新增哈希资源，保留现有资源，再原子替换 `index.html`。本次没有删除生产静态资源。
+
+上一版工作台发布记录见下方历史记录。本次没有涉及数据库部署。
+
+## 历史生产发布结果（2026-12-18，两行网格发布前）
+
+| 项目 | 已核实状态 |
+|---|---|
+| 部署提交 | `a8023154bea0e6da8367aebc17a6d391c0c41db2`，该次发布完成时与当时生产 `/root/rock-slab/.deployed_commit` 和 Git `HEAD` 一致 |
 | 发布范围 | 工作台前端静态资源；没有后端代码、数据库结构或业务数据变更 |
 | 工作台资源 | 主入口 `index-Ctp6BGwR.js`、`index-BR5Ghq0a.css`；工作台 `Dashboard-BU35xbsb.js`、`Dashboard-BXmrbw4-.css` |
 | 页面调整 | 桌面左右独立卡列和自然高度；窄屏按资产状态、待办、分公司排行、资产类目顺序排列；类目统计沿用 `view_reports` 权限 |
