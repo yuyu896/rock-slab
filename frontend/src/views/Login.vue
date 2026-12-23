@@ -4,7 +4,6 @@ import { useRouter, useRoute } from 'vue-router'
 import { useUserStore } from '@/store/user'
 import { handleApiError } from '@/utils/request'
 import BrandLogo from '@/components/BrandLogo.vue'
-import { ElMessageBox } from 'element-plus'
 import type { LoginClientType } from '@/types'
 
 const router = useRouter()
@@ -38,39 +37,6 @@ function getLoginClientType(): LoginClientType {
   return redirect === '/mobile' || redirect.startsWith('/mobile/') ? 'mobile' : 'desktop'
 }
 
-function needsSessionReplacementConfirmation(error: unknown) {
-  const response = (error as { response?: { status?: number; data?: { code?: string } } })?.response
-  return response?.status === 409 && response.data?.code === 'SESSION_REPLACEMENT_REQUIRED'
-}
-
-async function loginWithSameTypeConfirmation(clientType: LoginClientType): Promise<boolean> {
-  try {
-    await userStore.login(phone.value, password.value, clientType)
-    return true
-  } catch (error) {
-    if (!needsSessionReplacementConfirmation(error)) throw error
-
-    const clientLabel = clientType === 'mobile' ? '移动端' : '电脑端'
-    try {
-      await ElMessageBox.confirm(
-        `该账号已有一个有效的${clientLabel}会话。继续登录会使原${clientLabel}会话退出，另一端仍保持登录。`,
-        '确认替换同端会话',
-        {
-          confirmButtonText: '继续登录',
-          cancelButtonText: '保留现有登录',
-          type: 'warning',
-        },
-      )
-    } catch (confirmationError) {
-      if (confirmationError === 'cancel' || confirmationError === 'close') return false
-      throw confirmationError
-    }
-
-    await userStore.login(phone.value, password.value, clientType, true)
-    return true
-  }
-}
-
 async function handleLogin() {
   // 清除之前的错误
   errorMessage.value = ''
@@ -97,8 +63,7 @@ async function handleLogin() {
   try {
     const redirect = getRedirectPath()
     const clientType = getLoginClientType()
-    const loggedIn = await loginWithSameTypeConfirmation(clientType)
-    if (!loggedIn) return
+    await userStore.login(phone.value, password.value, clientType)
     router.push(redirect)
   } catch (error) {
     // 显示登录失败的错误信息

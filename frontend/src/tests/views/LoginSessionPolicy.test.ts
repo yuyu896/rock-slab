@@ -20,10 +20,8 @@ vi.mock('@/utils/request', () => ({
   },
 }))
 vi.mock('@/components/BrandLogo.vue', () => ({ default: { template: '<div />' } }))
-vi.mock('element-plus', () => ({ ElMessageBox: { confirm: vi.fn() } }))
 
 import Login from '@/views/Login.vue'
-import { ElMessageBox } from 'element-plus'
 
 async function submitLogin(redirect?: string) {
   state.query = redirect ? { redirect } : {}
@@ -63,49 +61,24 @@ describe('登录客户端会话策略', () => {
     wrapper.unmount()
   })
 
-  it('同类型会话替换需确认后重试登录', async () => {
-    state.login
-      .mockRejectedValueOnce({
-        response: {
-          status: 409,
-          data: { code: 'SESSION_REPLACEMENT_REQUIRED', detail: '已有移动端会话' },
-        },
-      })
-      .mockResolvedValueOnce(undefined)
-    vi.mocked(ElMessageBox.confirm).mockResolvedValue('confirm' as any)
+  it('同端登录直接替换旧会话并保留目标路径', async () => {
+    state.login.mockResolvedValue(undefined)
 
     const wrapper = await submitLogin('/mobile/profile')
 
-    expect(ElMessageBox.confirm).toHaveBeenCalledWith(
-      expect.stringContaining('原移动端会话退出'),
-      '确认替换同端会话',
-      expect.objectContaining({ confirmButtonText: '继续登录' }),
-    )
-    expect(state.login.mock.calls).toEqual([
-      ['13900000000', 'test123456', 'mobile'],
-      ['13900000000', 'test123456', 'mobile', true],
-    ])
+    expect(state.login).toHaveBeenCalledOnce()
+    expect(state.login).toHaveBeenCalledWith('13900000000', 'test123456', 'mobile')
     expect(state.push).toHaveBeenCalledWith('/mobile/profile')
     wrapper.unmount()
   })
-
-  it('取消替换时不重试登录也不离开登录页', async () => {
-    localStorage.setItem('rock_slab_token', 'still-valid-old-session')
-    localStorage.setItem('rock_slab_token_expires_at', '2027-01-01T00:00:00Z')
-    state.login.mockRejectedValueOnce({
-      response: {
-        status: 409,
-        data: { code: 'SESSION_REPLACEMENT_REQUIRED', detail: '已有移动端会话' },
-      },
-    })
-    vi.mocked(ElMessageBox.confirm).mockRejectedValue('cancel')
+  it('同端登录失败时显示错误并保持登录页', async () => {
+    state.login.mockRejectedValueOnce({ response: { data: { detail: '网络错误' } } })
 
     const wrapper = await submitLogin('/mobile/inventory')
 
-    expect(state.login).toHaveBeenCalledTimes(1)
+    expect(state.login).toHaveBeenCalledOnce()
     expect(state.push).not.toHaveBeenCalled()
-    expect(localStorage.getItem('rock_slab_token')).toBe('still-valid-old-session')
-    expect(localStorage.getItem('rock_slab_token_expires_at')).toBe('2027-01-01T00:00:00Z')
+    expect(wrapper.text()).toContain('网络错误')
     wrapper.unmount()
   })
 })

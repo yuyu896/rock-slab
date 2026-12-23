@@ -102,10 +102,11 @@ class TestSessionPolicy:
         token.refresh_from_db()
         assert token.expires_at == before
 
-    def test_desktop_and_mobile_sessions_coexist_and_same_type_replacement_is_confirmed(self, api_client, admin_user):
+    def test_desktop_and_mobile_sessions_coexist_and_same_type_login_replaces_old_session(self, api_client, admin_user):
         from django.core.cache import cache
         cache.clear()  # 重置限流/锁定计数，隔离跨测试影响
         desktop1 = api_client.post('/api/auth/login/', login_payload(client_type='desktop'))
+        assert desktop1.status_code == status.HTTP_200_OK
         desktop_token1 = desktop1.data['token']
 
         api_client.credentials(HTTP_AUTHORIZATION=f'Token {desktop_token1}')
@@ -119,22 +120,15 @@ class TestSessionPolicy:
         api_client.credentials(HTTP_AUTHORIZATION=f'Token {mobile_token}')
         assert api_client.get('/api/auth/profile/').status_code == status.HTTP_200_OK
 
-        replacement_required = api_client.post('/api/auth/login/', login_payload(client_type='desktop'))
-        assert replacement_required.status_code == status.HTTP_409_CONFLICT
-        assert replacement_required.data['code'] == 'SESSION_REPLACEMENT_REQUIRED'
-        assert ClientSessionToken.objects.filter(key=desktop_token1).exists()
-
-        invalid_confirmation = api_client.post('/api/auth/login/', login_payload(
+        invalid_login = api_client.post('/api/auth/login/', login_payload(
             password='wrong', client_type='desktop', confirm_replace=True,
         ))
-        assert invalid_confirmation.status_code == status.HTTP_401_UNAUTHORIZED
+        assert invalid_login.status_code == status.HTTP_401_UNAUTHORIZED
         assert ClientSessionToken.objects.filter(key=desktop_token1).exists()
 
-        desktop2 = api_client.post('/api/auth/login/', login_payload(
-            client_type='desktop', confirm_replace=True,
-        ))
-        desktop_token2 = desktop2.data['token']
-        assert desktop2.status_code == status.HTTP_200_OK
+        replacement = api_client.post('/api/auth/login/', login_payload(client_type='desktop'))
+        assert replacement.status_code == status.HTTP_200_OK
+        desktop_token2 = replacement.data['token']
         assert desktop_token2 != desktop_token1
 
         api_client.credentials(HTTP_AUTHORIZATION=f'Token {desktop_token1}')
@@ -144,9 +138,20 @@ class TestSessionPolicy:
         api_client.credentials(HTTP_AUTHORIZATION=f'Token {mobile_token}')
         assert api_client.get('/api/auth/profile/').status_code == status.HTTP_200_OK
 
+        mobile_replacement = api_client.post('/api/auth/login/', login_payload(client_type='mobile'))
+        assert mobile_replacement.status_code == status.HTTP_200_OK
+        mobile_token2 = mobile_replacement.data['token']
+        assert mobile_token2 != mobile_token
+        api_client.credentials(HTTP_AUTHORIZATION=f'Token {mobile_token}')
+        assert api_client.get('/api/auth/profile/').status_code == status.HTTP_401_UNAUTHORIZED
+        api_client.credentials(HTTP_AUTHORIZATION=f'Token {mobile_token2}')
+        assert api_client.get('/api/auth/profile/').status_code == status.HTTP_200_OK
+        api_client.credentials(HTTP_AUTHORIZATION=f'Token {desktop_token2}')
+        assert api_client.get('/api/auth/profile/').status_code == status.HTTP_200_OK
+
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.skipif(connection.vendor != 'postgresql', reason='需要 PostgreSQL 行锁验证')
-    def test_concurrent_confirmed_same_type_logins_leave_one_session(self, admin_user):
+    def test_concurrent_same_type_logins_leave_one_session(self, admin_user):
         ClientSessionToken.objects.create(user=admin_user, client_type='desktop')
         mobile = ClientSessionToken.objects.create(user=admin_user, client_type='mobile')
         mobile_key = mobile.key
@@ -158,7 +163,7 @@ class TestSessionPolicy:
                 start.wait(timeout=10)
                 response = APIClient().post(
                     '/api/auth/login/',
-                    login_payload(client_type='desktop', confirm_replace=True),
+                    login_payload(client_type='desktop'),
                     format='json',
                 )
                 return response.status_code, response.data

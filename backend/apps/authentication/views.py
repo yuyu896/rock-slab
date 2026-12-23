@@ -18,7 +18,7 @@ from apps.audit.decorators import audit_log
 
 
 def issue_login_token(user, password, client_type, confirm_replace=False):
-    """Issue one token per account and client type, replacing only after consent."""
+    """Issue one token per account and client type, replacing the old session."""
     with transaction.atomic():
         locked_user = user.__class__.objects.select_for_update().get(pk=user.pk)
         if not locked_user.is_active or locked_user.status != 'active':
@@ -34,8 +34,6 @@ def issue_login_token(user, password, client_type, confirm_replace=False):
             client_type=client_type,
             expires_at__gt=now,
         ).first()
-        if existing and not confirm_replace:
-            return None, 'replacement_required'
         if existing:
             existing.delete()
 
@@ -78,16 +76,6 @@ def login_view(request):
         client_type=client_type,
         confirm_replace=confirm_replace,
     )
-    if issue_error == 'replacement_required':
-        label = '电脑端' if client_type == ClientSessionToken.CLIENT_DESKTOP else '移动端'
-        return Response(
-            {
-                'code': 'SESSION_REPLACEMENT_REQUIRED',
-                'detail': f'该账号已有有效的{label}会话，继续登录会让另一{label}会话退出。',
-                'client_type': client_type,
-            },
-            status=status.HTTP_409_CONFLICT,
-        )
     if issue_error == 'inactive':
         return Response({'detail': '账号已停用'}, status=status.HTTP_403_FORBIDDEN)
     if issue_error == 'invalid_password':
