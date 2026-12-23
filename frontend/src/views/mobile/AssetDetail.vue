@@ -2,8 +2,8 @@
 import { MANAGEMENT_TYPE_LABELS } from '@/constants'
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { getAssetStocks, getFixedAssets } from '@/api/assets'
-import { ElMessage } from 'element-plus'
+import { getAssetStock, getFixedAssets } from '@/api/assets'
+import { ElMessage } from 'element-plus/es/components/message/index.mjs'
 import { useUserStore } from '@/store/user'
 import type { AssetStock, FixedAsset } from '@/types'
 
@@ -15,14 +15,15 @@ const userStore = useUserStore()
 const stockId = computed(() => route.params.id as string)
 const stock = ref<AssetStock | null>(null)
 const instances = ref<FixedAsset[]>([])
+const instancesNext = ref<string | null>(null)
 const loading = ref(true)
+const instancesLoading = ref(false)
 
 async function fetchDetail() {
   loading.value = true
   try {
-    const { data } = await getAssetStocks({ pageSize: 100 })
-    const rows = data.results || []
-    stock.value = rows.find(r => r.id === stockId.value) || null
+    const { data } = await getAssetStock(stockId.value)
+    stock.value = data
     if (!stock.value) {
       ElMessage.error('台账行不存在')
       router.back()
@@ -32,15 +33,37 @@ async function fetchDetail() {
       const inst = await getFixedAssets({
         asset_code: stock.value.资产编号,
         branch: stock.value.branchName || undefined,
-        pageSize: 100,
+        pageSize: 20,
       })
       instances.value = inst.data.results || []
+      instancesNext.value = inst.data.next || null
     }
   } catch (error) {
     ElMessage.error('获取台账行失败')
     router.back()
   } finally {
     loading.value = false
+  }
+}
+
+async function loadMoreInstances() {
+  if (!instancesNext.value || instancesLoading.value) return
+  instancesLoading.value = true
+  try {
+    const url = new URL(instancesNext.value, window.location.origin)
+    const page = Number(url.searchParams.get('page') || '2')
+    const inst = await getFixedAssets({
+      asset_code: stock.value?.资产编号,
+      branch: stock.value?.branchName || undefined,
+      page,
+      pageSize: 20,
+    })
+    instances.value.push(...(inst.data.results || []))
+    instancesNext.value = inst.data.next || null
+  } catch (error) {
+    ElMessage.error('加载实例失败')
+  } finally {
+    instancesLoading.value = false
   }
 }
 
@@ -58,7 +81,7 @@ onMounted(() => {
   <div class="asset-detail-page">
     <!-- 头部导航 -->
     <div class="page-header">
-      <button class="back-btn" @click="router.back()">
+      <button class="back-btn" type="button" aria-label="返回资产查询" @click="router.back()">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <polyline points="15 18 9 12 15 6"/>
         </svg>
@@ -116,6 +139,9 @@ onMounted(() => {
             <span class="instance-user">{{ inst.使用人 || (inst.序列号 || '待补录') }}</span>
           </div>
         </div>
+        <button v-if="instancesNext" type="button" class="load-more-btn" :disabled="instancesLoading" @click="loadMoreInstances">
+          {{ instancesLoading ? '加载中...' : '加载更多实例' }}
+        </button>
       </div>
       <p v-else-if="stock.管理方式 === 'instance'" class="dim-hint">该品目暂无实例档案（新采购入库后自动生成）</p>
     </div>
@@ -126,27 +152,28 @@ onMounted(() => {
 .asset-detail-page { min-height: 100vh; background: var(--color-bg-page); padding-bottom: 24px; }
 .page-header { display: flex; align-items: center; gap: 12px; padding: 16px; background: var(--color-bg-card); border-bottom: 1px solid var(--color-border); }
 .page-header h1 { margin: 0; font-size: 18px; font-weight: 600; color: var(--color-text-primary); }
-.back-btn { width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; background: transparent; border: none; color: var(--color-text-primary); cursor: pointer; }
+.back-btn { width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; background: transparent; border: none; color: var(--color-text-primary); cursor: pointer; }
 .back-btn svg { width: 20px; height: 20px; }
 .loading-state { display: flex; justify-content: center; padding: 48px 0; color: var(--color-text-tertiary); }
 .detail-content { padding: 16px; display: flex; flex-direction: column; gap: 16px; }
-.status-card { display: flex; align-items: center; gap: 14px; padding: 16px; background: var(--color-bg-card); border-radius: 12px; }
+.status-card { display: flex; align-items: center; gap: 14px; padding: 16px; background: var(--color-bg-card); border-radius: 12px; min-width: 0; }
 .status-badge { padding: 6px 12px; border-radius: 16px; font-size: 13px; font-weight: 600; color: white; background: var(--color-success); }
 .status-badge.warn { background: var(--color-warning); }
-.asset-names { min-width: 0; }
-.asset-name { margin: 0; font-size: 17px; font-weight: 600; color: var(--color-text-primary); }
-.asset-code { margin: 4px 0 0; font-family: var(--font-mono); font-size: 13px; color: var(--color-text-tertiary); }
+.asset-names { min-width: 0; flex: 1; }
+.asset-name { margin: 0; font-size: 17px; font-weight: 600; color: var(--color-text-primary); overflow-wrap: anywhere; }
+.asset-code { margin: 4px 0 0; font-family: var(--font-mono); font-size: 13px; color: var(--color-text-tertiary); overflow-wrap: anywhere; }
 .info-section { background: var(--color-bg-card); border-radius: 12px; padding: 16px; }
 .section-title { margin: 0 0 12px; font-size: 14px; font-weight: 600; color: var(--color-text-secondary); }
 .info-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .info-item { display: flex; flex-direction: column; gap: 4px; }
 .info-label { font-size: 12px; color: var(--color-text-tertiary); }
-.info-value { font-size: 15px; font-weight: 600; color: var(--color-text-primary); }
+.info-value { font-size: 15px; font-weight: 600; color: var(--color-text-primary); overflow-wrap: anywhere; }
 .instance-list { display: flex; flex-direction: column; }
 .instance-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--color-border-light); font-size: 13px; }
 .instance-row:last-child { border-bottom: none; }
-.instance-code { font-family: var(--font-mono); color: var(--color-primary-600); min-width: 120px; }
-.instance-state { color: var(--color-text-secondary); flex: 1; }
-.instance-user { color: var(--color-text-tertiary); }
+.instance-code { font-family: var(--font-mono); color: var(--color-primary-600); min-width: 0; flex: 1 1 120px; overflow-wrap: anywhere; }
+.instance-state { color: var(--color-text-secondary); flex: 1 1 80px; min-width: 0; overflow-wrap: anywhere; }
+.instance-user { color: var(--color-text-tertiary); min-width: 0; overflow-wrap: anywhere; }
 .dim-hint { margin: 0; font-size: 12px; color: var(--color-text-tertiary); text-align: center; }
+.load-more-btn { width: 100%; min-height: 44px; margin-top: 12px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-bg-card); color: var(--color-primary-600); }
 </style>

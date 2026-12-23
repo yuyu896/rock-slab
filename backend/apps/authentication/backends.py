@@ -4,7 +4,7 @@ from django.contrib.auth.backends import ModelBackend
 from rest_framework import authentication
 from rest_framework import exceptions
 
-from apps.authentication.models import ExpiringToken
+from apps.authentication.models import ClientSessionToken
 
 
 class PhoneModelBackend(ModelBackend):
@@ -24,9 +24,9 @@ class PhoneModelBackend(ModelBackend):
 
 
 class ExpiringTokenAuthentication(authentication.TokenAuthentication):
-    """Token authentication that checks expiration."""
+    """Authenticate client-scoped session tokens and check their expiration."""
 
-    model = ExpiringToken
+    model = ClientSessionToken
 
     def authenticate_credentials(self, key):
         try:

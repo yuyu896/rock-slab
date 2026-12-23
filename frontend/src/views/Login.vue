@@ -2,8 +2,10 @@
 import { ref } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useUserStore } from '@/store/user'
-import { handleApiError, TOKEN_KEY } from '@/utils/request'
+import { handleApiError } from '@/utils/request'
 import BrandLogo from '@/components/BrandLogo.vue'
+import { ElMessageBox } from 'element-plus'
+import type { LoginClientType } from '@/types'
 
 const router = useRouter()
 const route = useRoute()
@@ -15,10 +17,6 @@ const loading = ref(false)
 const showPassword = ref(false)
 const errorMessage = ref('')
 
-// 进入登录页时清除残留的失效 token，打断"旧token→401→跳登录"死循环
-localStorage.removeItem(TOKEN_KEY)
-localStorage.removeItem('rock_slab_token_expires_at')
-
 // Check if redirected due to token expiry
 if (sessionStorage.getItem('token_expired')) {
   sessionStorage.removeItem('token_expired')
@@ -28,6 +26,49 @@ if (sessionStorage.getItem('token_expired')) {
 // 清除输入时清除错误
 function clearError() {
   errorMessage.value = ''
+}
+
+function getRedirectPath() {
+  const redirect = route.query.redirect
+  return typeof redirect === 'string' && redirect ? redirect : '/dashboard'
+}
+
+function getLoginClientType(): LoginClientType {
+  const redirect = getRedirectPath()
+  return redirect === '/mobile' || redirect.startsWith('/mobile/') ? 'mobile' : 'desktop'
+}
+
+function needsSessionReplacementConfirmation(error: unknown) {
+  const response = (error as { response?: { status?: number; data?: { code?: string } } })?.response
+  return response?.status === 409 && response.data?.code === 'SESSION_REPLACEMENT_REQUIRED'
+}
+
+async function loginWithSameTypeConfirmation(clientType: LoginClientType): Promise<boolean> {
+  try {
+    await userStore.login(phone.value, password.value, clientType)
+    return true
+  } catch (error) {
+    if (!needsSessionReplacementConfirmation(error)) throw error
+
+    const clientLabel = clientType === 'mobile' ? '移动端' : '电脑端'
+    try {
+      await ElMessageBox.confirm(
+        `该账号已有一个有效的${clientLabel}会话。继续登录会使原${clientLabel}会话退出，另一端仍保持登录。`,
+        '确认替换同端会话',
+        {
+          confirmButtonText: '继续登录',
+          cancelButtonText: '保留现有登录',
+          type: 'warning',
+        },
+      )
+    } catch (confirmationError) {
+      if (confirmationError === 'cancel' || confirmationError === 'close') return false
+      throw confirmationError
+    }
+
+    await userStore.login(phone.value, password.value, clientType, true)
+    return true
+  }
 }
 
 async function handleLogin() {
@@ -54,8 +95,10 @@ async function handleLogin() {
 
   loading.value = true
   try {
-    await userStore.login(phone.value, password.value)
-    const redirect = (route.query.redirect as string) || '/dashboard'
+    const redirect = getRedirectPath()
+    const clientType = getLoginClientType()
+    const loggedIn = await loginWithSameTypeConfirmation(clientType)
+    if (!loggedIn) return
     router.push(redirect)
   } catch (error) {
     // 显示登录失败的错误信息

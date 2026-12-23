@@ -1,4 +1,4 @@
-import { onBeforeUnmount, ref, type Ref } from 'vue'
+import { getCurrentInstance, onBeforeUnmount, ref, type Ref } from 'vue'
 import jsQR from 'jsqr'
 
 export interface BarcodeScannerOptions {
@@ -45,8 +45,11 @@ export function useBarcodeScanner(videoRef: Ref<HTMLVideoElement | null>, option
   let canvas: HTMLCanvasElement | null = null
   let lastCode = ''
   let lastTime = 0
+  let detectInFlight = false
+  let sessionToken = 0
 
   function stop() {
+    sessionToken += 1
     active.value = false
     if (timer) {
       clearInterval(timer)
@@ -62,9 +65,11 @@ export function useBarcodeScanner(videoRef: Ref<HTMLVideoElement | null>, option
 
   async function start() {
     if (active.value) return
+    const token = ++sessionToken
     error.value = ''
+    let nextStream: MediaStream
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
+      nextStream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: 'environment',
           // 小尺寸标签 QR 需要高分辨率帧：默认 VGA（640×480）下 QR 模块仅 ~2px，低于解码下限
@@ -76,6 +81,12 @@ export function useBarcodeScanner(videoRef: Ref<HTMLVideoElement | null>, option
       error.value = `无法访问摄像头（${(e as Error).name}），请检查权限或改用手动输入`
       return
     }
+    // 用户可能在系统权限提示期间离开了页面或主动取消扫码。
+    if (token !== sessionToken) {
+      nextStream.getTracks().forEach(track => track.stop())
+      return
+    }
+    stream = nextStream
     const video = videoRef.value
     if (!video) {
       stop()
@@ -88,47 +99,55 @@ export function useBarcodeScanner(videoRef: Ref<HTMLVideoElement | null>, option
     } catch {
       // 部分浏览器 autoplay 受限时静默，取景仍可显示
     }
+    if (token !== sessionToken) return
     timer = setInterval(() => void detectFrame(), intervalMs)
   }
 
   async function detectFrame() {
+    const token = sessionToken
     const video = videoRef.value
-    if (!video || !active.value || video.readyState < 2) return
-    let code: string | null = null
-    let frameError = ''
-    if (supportsNative) {
-      try {
-        detector = detector ?? new (window as any).BarcodeDetector({ formats: ['qr_code'] })
-        const barcodes = await detector.detect(video)
-        code = barcodes[0]?.rawValue ?? null
-      } catch (e) {
-        frameError = `native:${(e as Error).name}`
+    if (!video || !active.value || video.readyState < 2 || detectInFlight) return
+    detectInFlight = true
+    try {
+      let code: string | null = null
+      let frameError = ''
+      if (supportsNative) {
+        try {
+          detector = detector ?? new (window as any).BarcodeDetector({ formats: ['qr_code'] })
+          const barcodes = await detector.detect(video)
+          code = barcodes[0]?.rawValue ?? null
+        } catch (e) {
+          frameError = `native:${(e as Error).name}`
+        }
       }
-    }
-    if (!code) {
-      try {
-        code = decodeWithJsQR(video)
-      } catch (e) {
-        frameError += ` jsqr:${(e as Error).name}`
+      if (!code) {
+        try {
+          code = decodeWithJsQR(video)
+        } catch (e) {
+          frameError += ` jsqr:${(e as Error).name}`
+        }
       }
-    }
-    if (!code) {
-      // 中央裁剪 50% 等效数码变焦：小尺寸标签 QR 模块像素翻倍
-      try {
-        code = decodeWithJsQR(video, 720, 0.5)
-      } catch {
-        // 裁剪路径失败静默
+      if (!code) {
+        try {
+          code = decodeWithJsQR(video, 720, 0.5)
+        } catch {
+          // crop fallback failed, continue quietly
+        }
       }
+      // stop() 无法取消浏览器内部的 detect 调用，忽略停止前已提交的帧结果。
+      if (token !== sessionToken || !active.value) return
+      lastError.value = frameError
+      frames.value += 1
+      resolution.value = `${video.videoWidth}x${video.videoHeight}`
+      if (!code) return
+      const now = Date.now()
+      if (!shouldAcceptCode(code, lastCode, lastTime, now, cooldownMs)) return
+      lastCode = code
+      lastTime = now
+      onDetect(code)
+    } finally {
+      detectInFlight = false
     }
-    lastError.value = frameError
-    frames.value += 1
-    resolution.value = `${video.videoWidth}×${video.videoHeight}`
-    if (!code) return
-    const now = Date.now()
-    if (!shouldAcceptCode(code, lastCode, lastTime, now, cooldownMs)) return
-    lastCode = code
-    lastTime = now
-    onDetect(code)
   }
 
   /** jsQR 兜底：canvas 抓帧，默认降采样到 720px；crop<1 时取中央裁剪（变焦增强） */
@@ -151,7 +170,7 @@ export function useBarcodeScanner(videoRef: Ref<HTMLVideoElement | null>, option
     return found?.data ?? null
   }
 
-  onBeforeUnmount(stop)
+  if (getCurrentInstance()) onBeforeUnmount(stop)
 
   return { active, error, engine: supportsNative ? 'native' : 'jsqr', frames, resolution, lastError, start, stop }
 }

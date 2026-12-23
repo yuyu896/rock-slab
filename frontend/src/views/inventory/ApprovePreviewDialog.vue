@@ -2,7 +2,7 @@
 import { ref, computed, watch } from 'vue'
 import { getInventoryReport } from '@/api/inventories'
 import { handleApiError } from '@/utils/request'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from 'element-plus/es/components/message/index.mjs'
 import type { InventoryItem } from '@/types'
 
 const props = defineProps<{ visible: boolean; taskId: string; taskName: string }>()
@@ -22,6 +22,17 @@ const surplusCount = computed(() => varianceRows.value.filter((it) => (it.actual
 const missingCount = computed(() => varianceRows.value.length - surplusCount.value)
 const instanceMissing = computed(() =>
   isInstance.value ? (items.value as any[]).filter(it => it.result === 'missing') : [])
+const instanceCorrections = computed(() =>
+  isInstance.value ? (items.value as any[]).filter(
+    it => it.correctionStatus && it.correctionStatus !== 'none') : [])
+
+function correctionStatusLabel(status: string) {
+  return ({
+    needs_review: '待复核',
+    confirmed: '待审批',
+    applied: '已生效',
+  } as Record<string, string>)[status] || status || '—'
+}
 
 watch(() => props.visible, async (v) => {
   if (!v) return
@@ -63,7 +74,7 @@ defineExpose({ done: () => { submitting.value = false } })
         <div v-if="loading" class="empty-cell">加载差异中...</div>
         <template v-else-if="isInstance">
           <p v-if="instanceMissing.length === 0" class="hint">
-            实例盘全部核对一致，审批通过后任务完成（实例盘不自动改账）。
+            实例盘没有缺失项，审批通过后任务完成（实例盘不自动改账）。
           </p>
           <template v-else>
             <p class="hint">
@@ -85,6 +96,33 @@ defineExpose({ done: () => { submitting.value = false } })
               </tbody>
             </table>
           </template>
+          <section v-if="instanceCorrections.length" class="correction-review" aria-labelledby="correction-review-title">
+            <h4 id="correction-review-title">使用人及部门更正（{{ instanceCorrections.length }} 项）</h4>
+            <p class="hint">审批通过后以下已确认更正将与盘点任务一并生效，并记录到实例生平。</p>
+            <table class="data-table correction-table">
+              <thead>
+                <tr><th>内部编号</th><th>当前使用人 / 部门</th><th>拟使用人 / 部门</th><th>原因 / 提出人</th><th>状态</th></tr>
+              </thead>
+              <tbody>
+                <tr v-for="it in instanceCorrections" :key="`correction-${it.id}`">
+                  <td><span class="asset-code">{{ it.instanceCode || '-' }}</span></td>
+                  <td>
+                    {{ it.assigneeBeforeSnapshot || '-' }}
+                    <span v-if="it.departmentBeforeSnapshot"> / {{ it.departmentBeforeSnapshot }}</span>
+                  </td>
+                  <td>
+                    {{ it.proposedAssignee || '-' }}
+                    <span v-if="it.proposedDepartmentName"> / {{ it.proposedDepartmentName }}</span>
+                  </td>
+                  <td>
+                    <div>{{ it.assigneeCorrectionReason || '未填写原因' }}</div>
+                    <small v-if="it.correctionSubmittedByName">提出人：{{ it.correctionSubmittedByName }}</small>
+                  </td>
+                  <td><span class="correction-status">{{ correctionStatusLabel(it.correctionStatus) }}</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </section>
         </template>
         <template v-else>
           <p v-if="varianceRows.length === 0" class="hint">
@@ -118,7 +156,7 @@ defineExpose({ done: () => { submitting.value = false } })
       <div class="modal-footer">
         <button class="btn-secondary" :disabled="submitting" @click="emit('close')">取消</button>
         <button class="btn-primary" :disabled="loading || submitting" @click="onConfirm">
-          {{ submitting ? '审批中...' : isInstance ? '通过（实例盘不改账）' : '通过并生成调整单' }}
+          {{ submitting ? '审批中...' : isInstance ? (instanceCorrections.length ? '通过并应用更正' : '通过（实例盘不改账）') : '通过并生成调整单' }}
         </button>
       </div>
     </div>
@@ -164,6 +202,12 @@ defineExpose({ done: () => { submitting.value = false } })
 }
 .data-table tbody tr:hover { background: var(--color-bg-elevated); }
 .asset-code { font-family: var(--font-mono); color: var(--color-primary-600); }
+.correction-review { display: flex; flex-direction: column; gap: var(--space-3); }
+.correction-review h4 { margin: 0; font-size: var(--text-base); }
+.correction-table { table-layout: auto; }
+.correction-table td { white-space: normal; vertical-align: top; }
+.correction-table small { color: var(--color-text-secondary); }
+.correction-status { color: var(--color-primary-600); font-weight: 600; }
 .col-qty { text-align: right; font-variant-numeric: tabular-nums; }
 .col-qty.pos { color: var(--color-success); }
 .col-qty.neg { color: var(--color-danger); }

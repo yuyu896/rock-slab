@@ -168,6 +168,18 @@ describe('权限路由', () => {
     expect(router.currentRoute.value.path).toBe('/mobile/inventory/t-1')
   })
 
+  it('旧版移动扫码盘点链接也要求移动盘点页面权限', async () => {
+    expect(routes.find(route => route.path === '/mobile/scan/:taskId')?.meta?.permissionPage).toBe('mobile_inventory')
+    auth.permissions = ['edit_inventory']
+    await router.push('/mobile/scan/t-1')
+    expect(router.currentRoute.value.path).not.toBe('/mobile/scan/t-1')
+
+    await router.replace('/login')
+    auth.permissions = ['view_inventory', 'edit_inventory']
+    await router.push('/mobile/scan/t-1')
+    expect(router.currentRoute.value.path).toBe('/mobile/scan/t-1')
+  })
+
   it('重盘权限需同时具备维护权限才能进入盘点管理页', async () => {
     auth.permissions = ['rescan_inventory']
     await router.push('/inventory')

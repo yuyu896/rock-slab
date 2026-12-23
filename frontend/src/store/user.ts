@@ -5,7 +5,7 @@ import * as authApi from '@/api/auth'
 import { getMyPermissions } from '@/api/permissions'
 import { TOKEN_KEY } from '@/utils/request'
 import { ROLE_LEVELS } from '@/constants'
-import type { User, UserRoleType } from '@/types'
+import type { LoginClientType, User, UserRoleType } from '@/types'
 
 export const useUserStore = defineStore('user', () => {
   const token = ref<string | null>(localStorage.getItem(TOKEN_KEY))
@@ -63,8 +63,18 @@ export const useUserStore = defineStore('user', () => {
   }
 
   /** 登录 */
-  async function login(phone: string, password: string) {
-    const { data } = await authApi.login({ phone, password })
+  async function login(
+    phone: string,
+    password: string,
+    clientType: LoginClientType,
+    confirmReplace = false,
+  ) {
+    const { data } = await authApi.login({
+      phone,
+      password,
+      client_type: clientType,
+      confirm_replace: confirmReplace,
+    })
     token.value = data.token
     expiresAt.value = data.expiresAt
     profile.value = data.user

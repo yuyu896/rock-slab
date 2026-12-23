@@ -18,6 +18,11 @@ export function getAssetStocks(params?: PaginationParams & {
   return request.get<PaginatedResponse<AssetStock>>('/api/assets/summary', { params })
 }
 
+/** 移动端台账详情：按台账行 ID 精确读取，避免固定 pageSize 截断。 */
+export function getAssetStock(id: string) {
+  return request.get<AssetStock>(`/api/assets/summary/${id}`)
+}
+
 /** Resolve mobile transfer items through the branch ledger. */
 export async function lookupAvailableTransferItem(branchName: string, assetCode: string) {
   const { data } = await getAssetStocks({

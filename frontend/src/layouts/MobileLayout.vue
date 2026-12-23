@@ -10,9 +10,10 @@ const userStore = useUserStore()
 const activeTab = computed(() => {
   const path = route.path
   if (path.includes('/mobile/scan')) return 'scan'
+  if (path.includes('/mobile/assets')) return 'scan'
   if (path.includes('/mobile/inventory')) return 'inventory'
   if (path.includes('/mobile/approval')) return 'approval'
-  if (path.includes('/mobile/profile')) return 'profile'
+  if (path.includes('/mobile/profile') || path.includes('/mobile/my-transfers') || path.includes('/mobile/notifications')) return 'profile'
   return 'scan'
 })
 
@@ -52,12 +53,15 @@ function getTabIcon(name: string): string {
       <router-view />
     </main>
 
-    <nav class="mobile-tabbar">
+    <nav class="mobile-tabbar" aria-label="移动端主导航">
       <button
         v-for="tab in tabs"
         :key="tab.key"
+        type="button"
         class="tab-item"
         :class="{ active: activeTab === tab.key }"
+        :aria-current="activeTab === tab.key ? 'page' : undefined"
+        :aria-label="tab.label"
         @click="navigateTo(tab.path)"
       >
         <span class="tab-icon" v-html="getTabIcon(tab.icon)" />
@@ -79,7 +83,7 @@ function getTabIcon(name: string): string {
 
 .mobile-content {
   flex: 1;
-  padding-bottom: 64px;
+  padding-bottom: calc(64px + env(safe-area-inset-bottom));
   overflow-y: auto;
 }
 
@@ -88,7 +92,9 @@ function getTabIcon(name: string): string {
   bottom: 0;
   left: 0;
   right: 0;
-  height: 64px;
+  height: calc(64px + env(safe-area-inset-bottom));
+  padding-bottom: env(safe-area-inset-bottom);
+  box-sizing: border-box;
   background: var(--color-bg-card);
   border-top: 1px solid var(--color-border);
   display: flex;

@@ -25,4 +25,14 @@ describe('handleApiError', () => {
     const msg = handleApiError(makeErr(403, { detail: '无权操作' }))
     expect(msg).toBe('无权操作')
   })
+
+  it('网络断开时提示刷新确认提交状态后重试', () => {
+    const error = new AxiosError('Network Error', 'ERR_NETWORK')
+    expect(handleApiError(error)).toBe('网络连接失败，提交结果可能未确认，请检查网络并刷新确认后再重试')
+  })
+
+  it('请求超时时提示提交结果尚未确认', () => {
+    const error = new AxiosError('timeout', 'ECONNABORTED')
+    expect(handleApiError(error)).toBe('请求超时，提交结果可能未确认，请刷新确认后再重试')
+  })
 })

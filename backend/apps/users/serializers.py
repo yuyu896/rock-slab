@@ -83,8 +83,11 @@ class UserSerializer(serializers.ModelSerializer):
             instance.is_active = True
             instance.save(update_fields=['is_active'])
         if instance.status == 'inactive':
-            from apps.authentication.models import ExpiringToken
+            from apps.authentication.models import ClientSessionToken, ExpiringToken
+            from rest_framework.authtoken.models import Token as BaseToken
+            ClientSessionToken.objects.filter(user=instance).delete()
             ExpiringToken.objects.filter(user=instance).delete()
+            BaseToken.objects.filter(user=instance).delete()
         return instance
 
     def get_branch_name(self, obj):

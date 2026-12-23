@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { useUserStore } from '@/store/user'
 import { useNotificationStore } from '@/store/notification'
 import { updatePassword } from '@/api/auth'
 import { TOKEN_KEY, handleApiError } from '@/utils/request'
-import { ElMessageBox, ElMessage } from 'element-plus'
+import { ElMessageBox } from 'element-plus/es/components/message-box/index.mjs'
+import { ElMessage } from 'element-plus/es/components/message/index.mjs'
 import { ROLE_LABELS } from '@/constants'
 
 const router = useRouter()
@@ -33,14 +34,14 @@ const menuItems = computed(() => [
   ...(userStore.canAccessPage('mobile_notifications')
     ? [{ key: 'notifications', label: userStore.can('view_notifications') ? '消息通知' : '审批报告', icon: 'bell', badge: true, path: '/mobile/notifications' }]
     : []),
-  { key: 'settings', label: '系统设置', icon: 'settings', path: '/mobile/settings' },
-  { key: 'help', label: '帮助与反馈', icon: 'help', path: '/mobile/help' },
-  { key: 'about', label: '关于我们', icon: 'info', path: '/mobile/about' },
 ])
 
 // 修改密码
 const passwordDialogVisible = ref(false)
 const passwordLoading = ref(false)
+const passwordDialogRef = ref<HTMLElement | null>(null)
+const passwordFirstInputRef = ref<HTMLInputElement | null>(null)
+const passwordTriggerRef = ref<HTMLButtonElement | null>(null)
 const passwordForm = ref({
   oldPassword: '',
   newPassword: '',
@@ -50,6 +51,35 @@ const passwordForm = ref({
 function openPasswordDialog() {
   passwordForm.value = { oldPassword: '', newPassword: '', confirmPassword: '' }
   passwordDialogVisible.value = true
+  void nextTick(() => passwordFirstInputRef.value?.focus())
+}
+
+function closePasswordDialog() {
+  passwordDialogVisible.value = false
+  void nextTick(() => passwordTriggerRef.value?.focus())
+}
+
+function handlePasswordDialogKeydown(event: KeyboardEvent) {
+  if (!passwordDialogVisible.value) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    closePasswordDialog()
+    return
+  }
+  if (event.key !== 'Tab' || !passwordDialogRef.value) return
+  const focusables = Array.from(passwordDialogRef.value.querySelectorAll<HTMLElement>(
+    'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled])',
+  ))
+  if (!focusables.length) return
+  const first = focusables[0]
+  const last = focusables[focusables.length - 1]
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault()
+    last.focus()
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault()
+    first.focus()
+  }
 }
 
 function validatePasswordForm(): string | null {
@@ -57,8 +87,8 @@ function validatePasswordForm(): string | null {
   if (!oldPassword || !newPassword || !confirmPassword) {
     return '请填写所有密码字段'
   }
-  if (newPassword.length < 6) {
-    return '新密码长度不能少于6位'
+  if (newPassword.length < 8) {
+    return '新密码长度不能少于8位'
   }
   if (newPassword !== confirmPassword) {
     return '两次输入的新密码不一致'
@@ -85,8 +115,12 @@ async function handleChangePassword() {
       localStorage.setItem(TOKEN_KEY, data.token)
       userStore.token = data.token
     }
+    if (data?.expiresAt) {
+      localStorage.setItem('rock_slab_token_expires_at', data.expiresAt)
+      userStore.expiresAt = data.expiresAt
+    }
     ElMessage.success(data?.detail || '密码修改成功')
-    passwordDialogVisible.value = false
+    closePasswordDialog()
   } catch (e) {
     ElMessage.error(handleApiError(e))
   } finally {
@@ -106,7 +140,7 @@ async function handleLogout() {
       type: 'warning',
     })
     await userStore.logout()
-    router.replace('/login')
+    router.replace({ path: '/login', query: { redirect: '/mobile/profile' } })
     ElMessage.success('已退出登录')
   } catch (e) {
     // 用户取消
@@ -116,6 +150,11 @@ async function handleLogout() {
 // 获取未读通知数量
 onMounted(() => {
   if (userStore.can('view_notifications')) notificationStore.fetchUnreadCount()
+  window.addEventListener('keydown', handlePasswordDialogKeydown)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handlePasswordDialogKeydown)
 })
 
 function getIcon(name: string): string {
@@ -142,7 +181,7 @@ function getIcon(name: string): string {
         <div class="user-phone">{{ userPhone }}</div>
         <div class="user-role">{{ roleLabel(userRole) }}</div>
       </div>
-      <button class="edit-btn">
+      <button type="button" class="edit-btn" aria-label="编辑个人资料">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
           <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
@@ -155,6 +194,7 @@ function getIcon(name: string): string {
       <button
         v-for="item in menuItems"
         :key="item.key"
+        type="button"
         class="menu-item"
         @click="navigateTo(item.path)"
       >
@@ -168,7 +208,7 @@ function getIcon(name: string): string {
     </div>
 
     <!-- 修改密码 -->
-    <button class="change-password-btn" @click="openPasswordDialog">
+      <button ref="passwordTriggerRef" type="button" class="change-password-btn" @click="openPasswordDialog">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
         <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
@@ -177,7 +217,7 @@ function getIcon(name: string): string {
     </button>
 
     <!-- 退出登录 -->
-    <button class="logout-btn" @click="handleLogout">
+    <button type="button" class="logout-btn" @click="handleLogout">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
         <polyline points="16 17 21 12 16 7"/>
@@ -187,16 +227,18 @@ function getIcon(name: string): string {
     </button>
 
     <!-- 修改密码对话框 -->
-    <div v-if="passwordDialogVisible" class="dialog-overlay" @click.self="passwordDialogVisible = false">
-      <div class="dialog-box">
+    <div v-if="passwordDialogVisible" class="dialog-overlay" @click.self="closePasswordDialog">
+      <div ref="passwordDialogRef" class="dialog-box" role="dialog" aria-modal="true" aria-labelledby="mobile-password-dialog-title">
         <div class="dialog-header">
-          <span class="dialog-title">修改密码</span>
-          <button class="dialog-close" @click="passwordDialogVisible = false">&times;</button>
+          <span id="mobile-password-dialog-title" class="dialog-title">修改密码</span>
+          <button type="button" class="dialog-close" aria-label="关闭修改密码对话框" @click="closePasswordDialog">&times;</button>
         </div>
         <div class="dialog-body">
           <div class="form-group">
-            <label>旧密码</label>
+            <label for="mobile-old-password">旧密码</label>
             <input
+              ref="passwordFirstInputRef"
+              id="mobile-old-password"
               v-model="passwordForm.oldPassword"
               type="password"
               placeholder="请输入旧密码"
@@ -204,17 +246,19 @@ function getIcon(name: string): string {
             />
           </div>
           <div class="form-group">
-            <label>新密码</label>
+            <label for="mobile-new-password">新密码</label>
             <input
+              id="mobile-new-password"
               v-model="passwordForm.newPassword"
               type="password"
-              placeholder="请输入新密码（至少6位）"
+              placeholder="请输入新密码（至少8位）"
               autocomplete="new-password"
             />
           </div>
           <div class="form-group">
-            <label>确认密码</label>
+            <label for="mobile-confirm-password">确认密码</label>
             <input
+              id="mobile-confirm-password"
               v-model="passwordForm.confirmPassword"
               type="password"
               placeholder="请再次输入新密码"
@@ -223,8 +267,8 @@ function getIcon(name: string): string {
           </div>
         </div>
         <div class="dialog-footer">
-          <button class="btn-cancel" @click="passwordDialogVisible = false">取消</button>
-          <button class="btn-confirm" :disabled="passwordLoading" @click="handleChangePassword">
+          <button type="button" class="btn-cancel" @click="closePasswordDialog">取消</button>
+          <button type="button" class="btn-confirm" :disabled="passwordLoading" @click="handleChangePassword">
             {{ passwordLoading ? '提交中...' : '确认修改' }}
           </button>
         </div>
@@ -288,8 +332,8 @@ function getIcon(name: string): string {
 }
 
 .edit-btn {
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, 0.3);
   background: rgba(255, 255, 255, 0.1);
@@ -449,8 +493,8 @@ function getIcon(name: string): string {
 }
 
 .dialog-close {
-  width: 28px;
-  height: 28px;
+  width: 44px;
+  height: 44px;
   border: none;
   background: none;
   font-size: 20px;
@@ -488,7 +532,7 @@ function getIcon(name: string): string {
 
 .form-group input {
   width: 100%;
-  height: 40px;
+  height: 44px;
   padding: 0 12px;
   border: 1px solid var(--color-border);
   border-radius: 8px;
@@ -517,7 +561,7 @@ function getIcon(name: string): string {
 .btn-cancel,
 .btn-confirm {
   flex: 1;
-  height: 40px;
+  min-height: 44px;
   border-radius: 8px;
   font-size: 14px;
   font-weight: 500;

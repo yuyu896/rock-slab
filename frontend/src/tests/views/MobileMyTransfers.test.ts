@@ -13,6 +13,8 @@ const { push, deleteTransferDraft, getTransfers, submitTransfer, withdrawTransfe
 
 vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
 vi.mock('element-plus', () => ({ ElMessage: { error: vi.fn(), success: vi.fn() }, ElMessageBox: { confirm } }))
+vi.mock('element-plus/es/components/message/index.mjs', () => ({ ElMessage: { error: vi.fn(), success: vi.fn() } }))
+vi.mock('element-plus/es/components/message-box/index.mjs', () => ({ ElMessageBox: { confirm } }))
 vi.mock('@/api/transfers', () => ({ deleteTransferDraft, getTransfers, submitTransfer, withdrawTransfer }))
 vi.mock('@/store/user', () => ({
   useUserStore: () => ({ can: (code: string) => permissions.includes(code) }),

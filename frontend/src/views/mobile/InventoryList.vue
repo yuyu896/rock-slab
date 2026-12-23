@@ -1,14 +1,21 @@
 <script setup lang="ts">
 import { computed, ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { approveInventory, getInventoryTasks, rejectInventory } from '@/api/inventories'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { approveInventory, getInventoryTasks, rejectInventory, recountInventory, startInventory as startInventoryApi } from '@/api/inventories'
+import { ElMessage } from 'element-plus/es/components/message/index.mjs'
+import { ElMessageBox } from 'element-plus/es/components/message-box/index.mjs'
 import { useUserStore } from '@/store/user'
+import { handleApiError } from '@/utils/request'
+import ApprovePreviewDialog from '@/views/inventory/ApprovePreviewDialog.vue'
 
 const router = useRouter()
 const userStore = useUserStore()
 const tasks = ref<any[]>([])
 const loading = ref(false)
+const busyTaskId = ref<string | null>(null)
+const approvePreviewTask = ref<any | null>(null)
+const approvePreviewVisible = ref(false)
+const approvePreviewRef = ref<InstanceType<typeof ApprovePreviewDialog> | null>(null)
 const canReview = computed(() => userStore.can('review_inventory'))
 const canManage = computed(() => userStore.can('edit_inventory'))
 const canViewTasks = computed(() => userStore.can('view_inventory') || canManage.value)
@@ -58,25 +65,51 @@ async function fetchTasks() {
   }
 }
 
-/** 实例盘 → 统一扫码器（连扫打钩）；数量盘 → 原任务页（逐项确认数量） */
-function startInventory(task: any) {
-  if (!canManage.value || task.status === 'pending_review') return
-  if (task.inventoryKind === 'instance') {
+/** 待盘点先开始，驳回任务先重盘，只有进行中任务进入写入页面。 */
+async function startInventory(task: any) {
+  if (!canManage.value || busyTaskId.value) return
+  if (!['pending', 'in_progress', 'rejected'].includes(task.status)) {
+    ElMessage.info(task.status === 'pending_review' ? '任务待审核，暂不能继续盘点' : '当前任务状态不允许盘点')
+    return
+  }
+
+  busyTaskId.value = task.id
+  try {
+    if (task.status === 'pending') {
+      await startInventoryApi(task.id)
+      ElMessage.success('盘点已开始')
+    } else if (task.status === 'rejected') {
+      await ElMessageBox.confirm('该任务已驳回，确认清空原盘点结果并重新开始？', '重新盘点', { type: 'warning' })
+      await recountInventory(task.id, { reset_scope: 'all' })
+      ElMessage.success('已重新开始盘点')
+    }
     router.push(`/mobile/inventory/${task.id}`)
-  } else {
-    router.push(`/mobile/inventory/${task.id}`)
+  } catch (error: any) {
+    if (error !== 'cancel' && error !== 'close') ElMessage.error(handleApiError(error))
+    await fetchTasks()
+  } finally {
+    busyTaskId.value = null
   }
 }
 
 async function approveTask(task: any) {
   if (!canReview.value || task.status !== 'pending_review') return
+  approvePreviewTask.value = task
+  approvePreviewVisible.value = true
+}
+
+async function confirmApprove() {
+  const task = approvePreviewTask.value
+  if (!canReview.value || !task) return
   try {
-    await ElMessageBox.confirm('确认通过此盘点任务？', '审批确认', { type: 'success' })
     await approveInventory(task.id)
     ElMessage.success('审批通过')
+    approvePreviewVisible.value = false
+    approvePreviewTask.value = null
     await fetchTasks()
   } catch (error: any) {
-    if (error !== 'cancel' && error !== 'close') ElMessage.error(error.message || '审批失败')
+    approvePreviewRef.value?.done()
+    ElMessage.error(`审批未完成，盘点任务和关联更正均未生效：${handleApiError(error)}`)
   }
 }
 
@@ -111,14 +144,14 @@ onMounted(() => {
     </div>
 
     <!-- Tab 切换 -->
-    <div class="tab-bar">
-      <button v-if="canViewTasks" :class="{ active: activeTab === 'in_progress' }" @click="activeTab = 'in_progress'; fetchTasks()">
+    <div class="tab-bar" role="tablist" aria-label="盘点任务状态">
+      <button v-if="canViewTasks" type="button" role="tab" :aria-selected="activeTab === 'in_progress'" :class="{ active: activeTab === 'in_progress' }" @click="activeTab = 'in_progress'; fetchTasks()">
         进行中
       </button>
-      <button v-if="canReview" :class="{ active: activeTab === 'pending' }" @click="activeTab = 'pending'; fetchTasks()">
+      <button v-if="canReview" type="button" role="tab" :aria-selected="activeTab === 'pending'" :class="{ active: activeTab === 'pending' }" @click="activeTab = 'pending'; fetchTasks()">
         待审核
       </button>
-      <button v-if="canViewTasks" :class="{ active: activeTab === 'completed' }" @click="activeTab = 'completed'; fetchTasks()">
+      <button v-if="canViewTasks" type="button" role="tab" :aria-selected="activeTab === 'completed'" :class="{ active: activeTab === 'completed' }" @click="activeTab = 'completed'; fetchTasks()">
         已完成
       </button>
     </div>
@@ -129,19 +162,20 @@ onMounted(() => {
         v-for="task in tasks"
         :key="task.id"
         class="task-card"
-        :class="{ clickable: canManage && task.status !== 'pending_review' }"
-        @click="startInventory(task)"
+        :class="{ clickable: canManage && ['pending', 'in_progress', 'rejected'].includes(task.status) }"
       >
-        <div class="task-header">
-          <span class="task-status" :style="{ color: statusColors[task.status] }">
-            {{ statusLabels[task.status] }}
-          </span>
-          <span class="task-date">{{ formatDate(task.createdAt) }}</span>
-        </div>
-        <div class="task-body">
-          <h3 class="task-name">{{ task.name }}</h3>
-          <p class="task-branch">{{ task.branchName || '全部分公司' }}</p>
-        </div>
+        <button type="button" class="task-open-button" :disabled="!canManage || !['pending', 'in_progress', 'rejected'].includes(task.status)" @click="startInventory(task)">
+          <div class="task-header">
+            <span class="task-status" :style="{ color: statusColors[task.status] }">
+              {{ statusLabels[task.status] }}
+            </span>
+            <span class="task-date">{{ formatDate(task.createdAt) }}</span>
+          </div>
+          <div class="task-body">
+            <h3 class="task-name">{{ task.name }}</h3>
+            <p class="task-branch">{{ task.branchName || '全部分公司' }}</p>
+          </div>
+        </button>
         <div class="task-footer">
           <div class="progress-info">
             <span class="progress-text">{{ task.checkedCount || 0 }} / {{ task.totalCount || 0 }}</span>
@@ -159,7 +193,7 @@ onMounted(() => {
             <button type="button" class="reject-button" @click.stop="rejectTask(task)">驳回</button>
             <button type="button" class="approve-button" @click.stop="approveTask(task)">通过</button>
           </div>
-          <svg v-if="canManage && task.status !== 'pending_review'" class="arrow-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <svg v-if="canManage && ['pending', 'in_progress', 'rejected'].includes(task.status)" class="arrow-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <polyline points="9 18 15 12 9 6"/>
           </svg>
         </div>
@@ -173,6 +207,14 @@ onMounted(() => {
       </div>
     </div>
   </div>
+  <ApprovePreviewDialog
+    ref="approvePreviewRef"
+    :visible="approvePreviewVisible"
+    :task-id="approvePreviewTask?.id || ''"
+    :task-name="approvePreviewTask?.name || ''"
+    @close="approvePreviewVisible = false"
+    @confirm="confirmApprove"
+  />
 </template>
 
 <style scoped>
@@ -207,6 +249,8 @@ onMounted(() => {
 }
 
 .task-card.clickable { cursor: pointer; }
+.task-open-button { width: 100%; padding: 0; border: 0; background: transparent; text-align: left; color: inherit; }
+.task-open-button:not(:disabled) { cursor: pointer; }
 
 .tab-bar button.active {
   background: var(--color-primary-500);
@@ -260,7 +304,7 @@ onMounted(() => {
 }
 
 .review-actions { display: flex; gap: var(--space-2); }
-.review-actions button { min-height: 36px; padding: 0 12px; border-radius: 6px; font-size: 13px; cursor: pointer; }
+.review-actions button { min-height: 44px; padding: 0 12px; border-radius: 6px; font-size: 13px; cursor: pointer; }
 .reject-button { border: 1px solid var(--color-danger); background: var(--color-bg-card); color: var(--color-danger); }
 .approve-button { border: 1px solid var(--color-primary-500); background: var(--color-primary-500); color: #fff; }
 

@@ -5,13 +5,13 @@
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 from django.contrib.auth import get_user_model
-from apps.authentication.models import ExpiringToken
+from apps.authentication.models import ClientSessionToken
 from .models import AuditLog
 
 User = get_user_model()
 
 
-@receiver(post_save, sender=ExpiringToken)
+@receiver(post_save, sender=ClientSessionToken)
 def log_login(sender, instance, created, **kwargs):
     """记录用户登录"""
     if created:

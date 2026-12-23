@@ -47,17 +47,28 @@ class InventoryInstanceItemSerializer(serializers.ModelSerializer):
     asset_code = serializers.CharField(source='instance.item.asset_code', read_only=True)
     asset_name = serializers.CharField(source='instance.item.asset_name', read_only=True)
     holder = serializers.CharField(source='instance.使用人', read_only=True)
+    department_id = serializers.CharField(source='instance.department_id', read_only=True, allow_null=True)
     instance_status = serializers.CharField(source='instance.当前状态', read_only=True)
     department = serializers.CharField(source='instance.department.name', read_only=True, default='')
+    proposed_department_name = serializers.CharField(
+        source='proposed_department.name', read_only=True, default='',
+    )
 
     class Meta:
         model = InventoryInstanceItem
         fields = [
             'id', 'task', 'instance', 'instance_code', 'serial_number',
-            'item_id', 'unit', 'asset_code', 'asset_name', 'holder', 'department',
+            'item_id', 'unit', 'asset_code', 'asset_name', 'holder', 'department', 'department_id',
             'result', 'check_count', 'checked_by', 'checked_by_name', 'checked_at',
             'remarks', 'created_at', 'updated_at',
-                'instance_status',]
+            'instance_status', 'proposed_assignee', 'proposed_department',
+            'proposed_department_name', 'assignee_correction_reason',
+            'assignee_before_snapshot', 'department_before_snapshot',
+            'department_id_before_snapshot', 'correction_status',
+            'correction_submitted_by', 'correction_submitted_by_name',
+            'correction_submitted_at', 'correction_confirmed_by',
+            'correction_confirmed_by_name', 'correction_confirmed_at',
+        ]
         read_only_fields = ['created_at', 'updated_at']
 
 
@@ -67,15 +78,19 @@ class InventoryTaskSerializer(serializers.ModelSerializer):
         queryset=Branch.objects.all(), required=True, allow_null=False,
     )
     inventory_kind = serializers.CharField(source='kind', read_only=True)
+    branch_name = serializers.CharField(source='branch.name', read_only=True, default='')
+    total_count = serializers.SerializerMethodField()
+    checked_count = serializers.SerializerMethodField()
     # 部门维度已退役：存量任务的档案字段，只读展示
     department_name = serializers.CharField(source='department.name', read_only=True, default='')
 
     class Meta:
         model = InventoryTask
         fields = [
-            'id', 'name', 'branch', 'category', 'stock_bin', 'kind',
+            'id', 'name', 'branch', 'branch_name', 'category', 'stock_bin', 'kind',
             'department', 'department_name',
             'status', 'missed_rule', 'repeat_rule', 'created_by', 'created_by_name', 'inventory_kind',
+            'total_count', 'checked_count',
             'started_at', 'submitted_at', 'completed_at',
             'rejected_at', 'rejected_by', 'rejected_by_name', 'reject_reason',
             'created_at', 'updated_at',
@@ -85,6 +100,29 @@ class InventoryTaskSerializer(serializers.ModelSerializer):
             # 状态只经状态机动作流转，不接受 API 直改
             'status': {'read_only': True},
         }
+
+    @staticmethod
+    def _count_from_annotation(obj, name, fallback):
+        value = getattr(obj, name, None)
+        return int(value) if value is not None else fallback()
+
+    def get_total_count(self, obj):
+        return self._count_from_annotation(
+            obj,
+            'mobile_total_count',
+            lambda: obj.instance_items.count() if obj.is_instance_inventory else obj.items.count(),
+        )
+
+    def get_checked_count(self, obj):
+        return self._count_from_annotation(
+            obj,
+            'mobile_checked_count',
+            lambda: (
+                obj.instance_items.filter(result__in=['matched', 'missing']).count()
+                if obj.is_instance_inventory
+                else obj.items.filter(result__in=['matched', 'surplus', 'missing']).count()
+            ),
+        )
 
     def update(self, instance, validated_data):
         validated_data.pop('branch', None)
@@ -104,17 +142,44 @@ class InventoryTaskListSerializer(serializers.ModelSerializer):
     """Lighter serializer for list views."""
 
     inventory_kind = serializers.CharField(source='kind', read_only=True)
+    branch_name = serializers.CharField(source='branch.name', read_only=True, default='')
+    total_count = serializers.SerializerMethodField()
+    checked_count = serializers.SerializerMethodField()
 
     class Meta:
         model = InventoryTask
         fields = [
-            'id', 'name', 'branch', 'category', 'stock_bin', 'kind', 'department', 'status',
+            'id', 'name', 'branch', 'branch_name', 'category', 'stock_bin', 'kind', 'department', 'status',
             'missed_rule', 'repeat_rule', 'created_by', 'created_by_name', 'inventory_kind',
+            'total_count', 'checked_count',
             'started_at', 'submitted_at', 'completed_at',
             'rejected_at', 'rejected_by', 'rejected_by_name', 'reject_reason',
             'created_at', 'updated_at',
         ]
         read_only_fields = ['created_at', 'updated_at']
+
+    @staticmethod
+    def _count_from_annotation(obj, name, fallback):
+        value = getattr(obj, name, None)
+        return int(value) if value is not None else fallback()
+
+    def get_total_count(self, obj):
+        return self._count_from_annotation(
+            obj,
+            'mobile_total_count',
+            lambda: obj.instance_items.count() if obj.is_instance_inventory else obj.items.count(),
+        )
+
+    def get_checked_count(self, obj):
+        return self._count_from_annotation(
+            obj,
+            'mobile_checked_count',
+            lambda: (
+                obj.instance_items.filter(result__in=['matched', 'missing']).count()
+                if obj.is_instance_inventory
+                else obj.items.filter(result__in=['matched', 'surplus', 'missing']).count()
+            ),
+        )
 
 
 class CheckItemSerializer(serializers.Serializer):
@@ -129,6 +194,31 @@ class CheckInstanceSerializer(serializers.Serializer):
     instance_id = serializers.CharField()
     found = serializers.BooleanField()
     remarks = serializers.CharField(required=False, default='')
+
+
+class AssigneeCorrectionSerializer(serializers.Serializer):
+    """Input contract for a task-scoped, approval-pending instance correction."""
+
+    action = serializers.ChoiceField(choices=['save', 'confirm', 'clear'])
+    assignee = serializers.CharField(max_length=100, required=False, allow_blank=True, trim_whitespace=True)
+    department = serializers.PrimaryKeyRelatedField(
+        queryset=Department.objects.all(), required=False,
+    )
+    reason = serializers.CharField(required=False, allow_blank=True, trim_whitespace=True)
+
+    def validate(self, attrs):
+        allowed = {'action', 'assignee', 'department', 'reason'}
+        unknown = set(self.initial_data) - allowed
+        if unknown:
+            raise serializers.ValidationError({'detail': f'Unsupported fields: {", ".join(sorted(unknown))}'})
+
+        action = attrs['action']
+        if action == 'save':
+            if not attrs.get('assignee', '').strip():
+                raise serializers.ValidationError({'assignee': ['Assignee cannot be blank']})
+        elif set(attrs) != {'action'}:
+            raise serializers.ValidationError({'detail': f'{action} does not accept correction fields'})
+        return attrs
 
 
 class RejectSerializer(serializers.Serializer):

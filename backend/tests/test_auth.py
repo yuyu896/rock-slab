@@ -1,30 +1,44 @@
 """Authentication tests: login, logout, token expiry, password change."""
 import pytest
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+from django.db import IntegrityError, close_old_connections, connection, transaction
 from django.utils import timezone
 from rest_framework import status
+from rest_framework.test import APIClient
 
-from apps.authentication.models import ExpiringToken
+from apps.authentication.models import ClientSessionToken
+
+
+def login_payload(phone='13900000000', password='test123456', client_type='desktop', **extra):
+    return {
+        'phone': phone,
+        'password': password,
+        'client_type': client_type,
+        **extra,
+    }
 
 
 @pytest.mark.django_db
 class TestLogin:
     def test_login_success(self, api_client, admin_user):
-        resp = api_client.post('/api/auth/login/', {'phone': '13900000000', 'password': 'test123456'})
+        resp = api_client.post('/api/auth/login/', login_payload())
         assert resp.status_code == status.HTTP_200_OK
         assert 'token' in resp.data
+        assert resp.data['clientType'] == 'desktop'
         assert 'user' in resp.data
         assert resp.data['user']['phone'] == '13900000000'
 
     def test_login_wrong_password(self, api_client, admin_user):
-        resp = api_client.post('/api/auth/login/', {'phone': '13900000000', 'password': 'wrong'})
+        resp = api_client.post('/api/auth/login/', login_payload(password='wrong'))
         assert resp.status_code == status.HTTP_401_UNAUTHORIZED
 
     def test_login_nonexistent_user(self, api_client, db):
-        resp = api_client.post('/api/auth/login/', {'phone': '19999999999', 'password': 'test123456'})
+        resp = api_client.post('/api/auth/login/', login_payload(phone='19999999999'))
         assert resp.status_code == status.HTTP_401_UNAUTHORIZED
 
     def test_login_invalid_phone_format(self, api_client, db):
-        resp = api_client.post('/api/auth/login/', {'phone': '123', 'password': 'test123456'})
+        resp = api_client.post('/api/auth/login/', login_payload(phone='123'))
         assert resp.status_code == status.HTTP_400_BAD_REQUEST
 
     def test_login_missing_fields(self, api_client, db):
@@ -35,19 +49,28 @@ class TestLogin:
         from django.contrib.auth import get_user_model
         User = get_user_model()
         User.objects.create_user(phone='13900000099', name='Inactive', password='test123456', status='inactive')
-        resp = api_client.post('/api/auth/login/', {'phone': '13900000099', 'password': 'test123456'})
+        resp = api_client.post('/api/auth/login/', login_payload(phone='13900000099'))
         assert resp.status_code == status.HTTP_403_FORBIDDEN
+
+    def test_login_requires_valid_client_type(self, api_client, admin_user):
+        missing_type = api_client.post('/api/auth/login/', {
+            'phone': '13900000000', 'password': 'test123456',
+        })
+        invalid_type = api_client.post('/api/auth/login/', login_payload(client_type='tablet'))
+        assert missing_type.status_code == status.HTTP_400_BAD_REQUEST
+        assert invalid_type.status_code == status.HTTP_400_BAD_REQUEST
+        assert not ClientSessionToken.objects.filter(user=admin_user).exists()
 
 
 @pytest.mark.django_db
 class TestTokenExpiry:
     def test_token_has_expires_at(self, admin_user):
-        token = ExpiringToken.objects.create(user=admin_user)
+        token = ClientSessionToken.objects.create(user=admin_user, client_type='desktop')
         assert token.expires_at is not None
         assert token.expires_at > timezone.now()
 
     def test_expired_token_rejected(self, api_client, admin_user):
-        token = ExpiringToken.objects.create(user=admin_user)
+        token = ClientSessionToken.objects.create(user=admin_user, client_type='desktop')
         token.expires_at = timezone.now() - timezone.timedelta(days=1)
         token.save(update_fields=['expires_at'])
 
@@ -65,48 +88,134 @@ class TestSessionPolicy:
     def test_token_validity_is_seven_days(self, admin_user):
         # TOKEN_EXPIRATION_DAYS=7 通过模型 save 写入 expires_at
         now = timezone.now()
-        token = ExpiringToken.objects.create(user=admin_user)
+        token = ClientSessionToken.objects.create(user=admin_user, client_type='desktop')
         lower = now + timezone.timedelta(days=7, minutes=-1)
         upper = now + timezone.timedelta(days=7, minutes=1)
         assert lower <= token.expires_at <= upper
 
     def test_no_sliding_renewal(self, authenticated_client, admin_user):
         # 使用 Token 请求不会延长 expires_at（固定有效期）
-        token = ExpiringToken.objects.get(user=admin_user)
+        token = ClientSessionToken.objects.get(user=admin_user, client_type='desktop')
         before = token.expires_at
         resp = authenticated_client.get('/api/auth/profile/')
         assert resp.status_code == status.HTTP_200_OK
         token.refresh_from_db()
         assert token.expires_at == before
 
-    def test_new_login_invalidates_previous_session(self, api_client, admin_user):
+    def test_desktop_and_mobile_sessions_coexist_and_same_type_replacement_is_confirmed(self, api_client, admin_user):
         from django.core.cache import cache
         cache.clear()  # 重置限流/锁定计数，隔离跨测试影响
-        resp1 = api_client.post('/api/auth/login/', {'phone': '13900000000', 'password': 'test123456'})
-        token1 = resp1.data['token']
+        desktop1 = api_client.post('/api/auth/login/', login_payload(client_type='desktop'))
+        desktop_token1 = desktop1.data['token']
 
-        # 旧会话可用
-        api_client.credentials(HTTP_AUTHORIZATION=f'Token {token1}')
+        api_client.credentials(HTTP_AUTHORIZATION=f'Token {desktop_token1}')
         assert api_client.get('/api/auth/profile/').status_code == status.HTTP_200_OK
 
-        # 同一账号再次登录 → 签发新 Token，旧 Token 立即失效（单会话强制）
-        resp2 = api_client.post('/api/auth/login/', {'phone': '13900000000', 'password': 'test123456'})
-        token2 = resp2.data['token']
-        assert token2 != token1
+        mobile = api_client.post('/api/auth/login/', login_payload(client_type='mobile'))
+        assert mobile.status_code == status.HTTP_200_OK
+        mobile_token = mobile.data['token']
+        api_client.credentials(HTTP_AUTHORIZATION=f'Token {desktop_token1}')
+        assert api_client.get('/api/auth/profile/').status_code == status.HTTP_200_OK
+        api_client.credentials(HTTP_AUTHORIZATION=f'Token {mobile_token}')
+        assert api_client.get('/api/auth/profile/').status_code == status.HTTP_200_OK
 
-        api_client.credentials(HTTP_AUTHORIZATION=f'Token {token1}')
+        replacement_required = api_client.post('/api/auth/login/', login_payload(client_type='desktop'))
+        assert replacement_required.status_code == status.HTTP_409_CONFLICT
+        assert replacement_required.data['code'] == 'SESSION_REPLACEMENT_REQUIRED'
+        assert ClientSessionToken.objects.filter(key=desktop_token1).exists()
+
+        invalid_confirmation = api_client.post('/api/auth/login/', login_payload(
+            password='wrong', client_type='desktop', confirm_replace=True,
+        ))
+        assert invalid_confirmation.status_code == status.HTTP_401_UNAUTHORIZED
+        assert ClientSessionToken.objects.filter(key=desktop_token1).exists()
+
+        desktop2 = api_client.post('/api/auth/login/', login_payload(
+            client_type='desktop', confirm_replace=True,
+        ))
+        desktop_token2 = desktop2.data['token']
+        assert desktop2.status_code == status.HTTP_200_OK
+        assert desktop_token2 != desktop_token1
+
+        api_client.credentials(HTTP_AUTHORIZATION=f'Token {desktop_token1}')
         assert api_client.get('/api/auth/profile/').status_code == status.HTTP_401_UNAUTHORIZED
-
-        api_client.credentials(HTTP_AUTHORIZATION=f'Token {token2}')
+        api_client.credentials(HTTP_AUTHORIZATION=f'Token {desktop_token2}')
         assert api_client.get('/api/auth/profile/').status_code == status.HTTP_200_OK
+        api_client.credentials(HTTP_AUTHORIZATION=f'Token {mobile_token}')
+        assert api_client.get('/api/auth/profile/').status_code == status.HTTP_200_OK
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.skipif(connection.vendor != 'postgresql', reason='需要 PostgreSQL 行锁验证')
+    def test_concurrent_confirmed_same_type_logins_leave_one_session(self, admin_user):
+        ClientSessionToken.objects.create(user=admin_user, client_type='desktop')
+        mobile = ClientSessionToken.objects.create(user=admin_user, client_type='mobile')
+        mobile_key = mobile.key
+        start = Barrier(2)
+
+        def login_desktop():
+            close_old_connections()
+            try:
+                start.wait(timeout=10)
+                response = APIClient().post(
+                    '/api/auth/login/',
+                    login_payload(client_type='desktop', confirm_replace=True),
+                    format='json',
+                )
+                return response.status_code, response.data
+            finally:
+                close_old_connections()
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(executor.map(lambda _index: login_desktop(), range(2)))
+
+        assert [result[0] for result in results] == [status.HTTP_200_OK, status.HTTP_200_OK]
+        returned_keys = {result[1]['token'] for result in results}
+        desktop_tokens = list(ClientSessionToken.objects.filter(
+            user=admin_user, client_type='desktop',
+        ).values_list('key', flat=True))
+        assert len(desktop_tokens) == 1
+        assert desktop_tokens[0] in returned_keys
+        assert ClientSessionToken.objects.filter(key=mobile_key).exists()
+
+    def test_logout_only_revokes_current_session(self, api_client, admin_user):
+        desktop = ClientSessionToken.objects.create(user=admin_user, client_type='desktop')
+        mobile = ClientSessionToken.objects.create(user=admin_user, client_type='mobile')
+        api_client.credentials(HTTP_AUTHORIZATION=f'Token {desktop.key}')
+        response = api_client.post('/api/auth/logout/')
+        assert response.status_code == status.HTTP_200_OK
+        assert not ClientSessionToken.objects.filter(pk=desktop.pk).exists()
+        assert ClientSessionToken.objects.filter(pk=mobile.pk).exists()
+
+    def test_mobile_logout_only_revokes_mobile_session(self, api_client, admin_user):
+        desktop = ClientSessionToken.objects.create(user=admin_user, client_type='desktop')
+        mobile = ClientSessionToken.objects.create(user=admin_user, client_type='mobile')
+        api_client.credentials(HTTP_AUTHORIZATION=f'Token {mobile.key}')
+        response = api_client.post('/api/auth/logout/')
+        assert response.status_code == status.HTTP_200_OK
+        assert not ClientSessionToken.objects.filter(pk=mobile.pk).exists()
+        assert ClientSessionToken.objects.filter(pk=desktop.pk).exists()
+
+    def test_database_allows_only_one_token_per_user_and_client_type(self, admin_user):
+        ClientSessionToken.objects.create(user=admin_user, client_type='desktop')
+        with pytest.raises(IntegrityError), transaction.atomic():
+            ClientSessionToken.objects.create(user=admin_user, client_type='desktop')
+
+    def test_database_requires_unique_token_key(self, admin_user, staff_user):
+        first = ClientSessionToken.objects.create(user=admin_user, client_type='desktop')
+        with pytest.raises(IntegrityError), transaction.atomic():
+            ClientSessionToken.objects.create(
+                user=staff_user, client_type='desktop', key=first.key,
+            )
 
 
 @pytest.mark.django_db
 class TestPasswordChange:
     def test_change_password_success(self, authenticated_client, admin_user):
         # Save token key before request (credentials() returns None after DRF update)
-        old_token = ExpiringToken.objects.get(user=admin_user)
-        old_token_key = old_token.key
+        old_desktop = ClientSessionToken.objects.get(user=admin_user, client_type='desktop')
+        mobile = ClientSessionToken.objects.create(user=admin_user, client_type='mobile')
+        old_token_key = old_desktop.key
+        mobile_token_key = mobile.key
 
         resp = authenticated_client.put('/api/auth/password/', {
             'oldPassword': 'test123456',
@@ -114,9 +223,14 @@ class TestPasswordChange:
         }, format='json')
         assert resp.status_code == status.HTTP_200_OK
         assert 'token' in resp.data  # New token returned
+        assert resp.data['clientType'] == 'desktop'
+        assert 'expiresAt' in resp.data
 
-        # Old token should no longer exist
-        assert ExpiringToken.objects.filter(key=old_token_key).exists() is False
+        assert not ClientSessionToken.objects.filter(key=old_token_key).exists()
+        assert not ClientSessionToken.objects.filter(key=mobile_token_key).exists()
+        assert ClientSessionToken.objects.filter(
+            user=admin_user, client_type='desktop', key=resp.data['token'],
+        ).exists()
 
     def test_change_password_wrong_old(self, authenticated_client):
         resp = authenticated_client.put('/api/auth/password/', {

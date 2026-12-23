@@ -3,7 +3,6 @@ import { createRouter, createWebHistory } from 'vue-router'
 import type { RouteRecordRaw } from 'vue-router'
 import { TOKEN_KEY } from '@/utils/request'
 import { useUserStore } from '@/store/user'
-import MainLayout from '@/layouts/MainLayout.vue'
 import MobileLayout from '@/layouts/MobileLayout.vue'
 
 declare module 'vue-router' {
@@ -59,7 +58,7 @@ const routes: RouteRecordRaw[] = [
   // PC端路由
   {
     path: '/',
-    component: MainLayout,
+    component: () => import('@/layouts/MainLayout.vue'),
     meta: { requiresAuth: true },
     children: [
       { path: '', redirect: '/dashboard' },
@@ -115,7 +114,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'assets/:id', component: () => import('@/views/mobile/AssetDetail.vue'), meta: { title: '资产详情', permissionPage: 'mobile_assets' } },
       { path: 'scan', component: () => import('@/views/mobile/ScanAsset.vue'), meta: { title: '扫码查询', permissionPage: 'mobile_scan' } },
       { path: 'inventory', component: () => import('@/views/mobile/InventoryList.vue'), meta: { title: '盘点任务', permissionPage: 'mobile_inventory' } },
-      { path: 'inventory/:taskId', component: () => import('@/views/MobileScan.vue'), meta: { title: '扫码盘点', operation: 'edit_inventory' } },
+      { path: 'inventory/:taskId', component: () => import('@/views/MobileScan.vue'), meta: { title: '扫码盘点', permissionPage: 'mobile_inventory', operation: 'edit_inventory' } },
       { path: 'approval', component: () => import('@/views/mobile/ApprovalList.vue'), meta: { title: '审批中心', permissionPage: 'mobile_approvals' } },
       { path: 'approval/:id', component: () => import('@/views/mobile/ApprovalDetail.vue'), meta: { title: '审批详情', permissionPage: 'mobile_approval_detail' } },
       { path: 'my-transfers', component: () => import('@/views/mobile/MyTransfers.vue'), meta: { title: '我的申请', permissionPage: 'mobile_my_documents' } },
@@ -130,7 +129,7 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/mobile/scan/:taskId',
     component: () => import('@/views/MobileScan.vue'),
-    meta: { title: '扫码盘点', requiresAuth: true, operation: 'edit_inventory' },
+    meta: { title: '扫码盘点', requiresAuth: true, permissionPage: 'mobile_inventory', operation: 'edit_inventory' },
   },
   {
     path: '/login',

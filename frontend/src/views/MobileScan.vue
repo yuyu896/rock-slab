@@ -1,30 +1,30 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { getInventoryTask, getInventoryProgress, checkInventoryItem, checkInventoryInstance, getInventoryChecks, getInventoryScanItems, submitInventory } from '@/api/inventories'
+import { getInventoryTask, getInventoryProgress, checkInventoryItem, checkInventoryInstance, getInventoryChecks, getInventoryScanItems, submitInventory, updateInventoryInstanceAssigneeCorrection } from '@/api/inventories'
+import { getAssigneeDepartmentOptions, type Department } from '@/api/departments'
 import { getAssetStocks } from '@/api/assets'
 import { useUserStore } from '@/store/user'
 import { handleApiError } from '@/utils/request'
-import { ElMessage } from 'element-plus'
+import { useBarcodeScanner } from '@/composables/useBarcodeScanner'
+import { ElMessage } from 'element-plus/es/components/message/index.mjs'
 import type { AssetStock } from '@/types'
 
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
 const canManageInventory = computed(() => userStore.can('edit_inventory'))
+const canCorrectInstanceAssignee = computed(() =>
+  canManageInventory.value && userStore.can('change_instance_assignee'),
+)
 const taskId = route.params.taskId as string
+const taskStatus = ref('')
 
 // 摄像头扫码相关
 const showCamera = ref(false)
 const videoRef = ref<HTMLVideoElement | null>(null)
-const cameraStream = ref<MediaStream | null>(null)
-const barcodeDetectorSupported = ref(false)
-let scanInterval: ReturnType<typeof setInterval> | null = null
-
-// 检测 BarcodeDetector 支持
-if ('BarcodeDetector' in window) {
-  barcodeDetectorSupported.value = true
-}
+const barcodeScanner = useBarcodeScanner(videoRef, { onDetect: handleCameraScan })
+const cameraError = barcodeScanner.error
 
 function toggleCamera() {
   if (showCamera.value) {
@@ -38,63 +38,22 @@ async function startCamera() {
   if (!canManageInventory.value) return
   // 数量盘物资无二维码可扫：脚本层守卫，防 URL 直达绕过界面隐藏
   if (!isInstanceTask.value) return
-  if (!barcodeDetectorSupported.value) {
-    ElMessage.warning('当前浏览器不支持摄像头扫码，请使用手动输入')
-    return
-  }
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: 'environment' }
-    })
-    cameraStream.value = stream
-    showCamera.value = true
-    // 等待视频元素渲染后设置 srcObject
-    setTimeout(() => {
-      if (videoRef.value) {
-        videoRef.value.srcObject = stream
-        videoRef.value.play()
-        startBarcodeDetection()
-      }
-    }, 100)
-  } catch (error) {
-    ElMessage.error('无法访问摄像头，请检查权限设置')
-  }
+  showCamera.value = true
+  await nextTick()
+  await barcodeScanner.start()
+  if (cameraError.value) showCamera.value = false
 }
 
 function stopCamera() {
   showCamera.value = false
-  if (scanInterval) {
-    clearInterval(scanInterval)
-    scanInterval = null
-  }
-  if (cameraStream.value) {
-    cameraStream.value.getTracks().forEach(track => track.stop())
-    cameraStream.value = null
-  }
-  if (videoRef.value) {
-    videoRef.value.srcObject = null
-  }
+  barcodeScanner.stop()
 }
 
-function startBarcodeDetection() {
-  if (!barcodeDetectorSupported.value) return
-  const detector = new (window as any).BarcodeDetector({ formats: ['qr_code', 'ean_13', 'ean_8', 'code_128', 'code_39'] })
-  scanInterval = setInterval(async () => {
-    if (!videoRef.value || !showCamera.value) return
-    try {
-      const barcodes = await detector.detect(videoRef.value)
-      if (barcodes.length > 0) {
-        const code = barcodes[0].rawValue
-        if (code) {
-          scanInput.value = code
-          stopCamera()
-          handleScan()
-        }
-      }
-    } catch {
-      // detection can fail on some frames, ignore
-    }
-  }, 500)
+function handleCameraScan(code: string) {
+  if (!canManageInventory.value || !isInstanceTask.value || taskStatus.value !== 'in_progress') return
+  scanInput.value = code
+  stopCamera()
+  void handleInstanceScan()
 }
 
 // 任务信息
@@ -127,6 +86,94 @@ const instanceItems = ref<any[]>([])
 // 最近扫描记录
 const recentScans = ref<any[]>([])
 
+const correctionItem = ref<any | null>(null)
+const correctionVisible = ref(false)
+const correctionSaving = ref(false)
+const correctionDepartments = ref<Department[]>([])
+const correctionForm = ref({ assignee: '', department: '', reason: '' })
+const correctionNeedsReview = computed(() => correctionItem.value?.correctionStatus === 'needs_review')
+
+function refreshInstanceRecentScans() {
+  recentScans.value = [...instanceItems.value]
+    .filter((item: any) => item.checkedAt)
+    .sort((a: any, b: any) => (b.checkedAt || '').localeCompare(a.checkedAt || ''))
+    .slice(0, 10)
+    .map((item: any) => ({
+      ...item,
+      assetCode: item.instanceCode,
+      qty: item.result === 'matched' ? '✓ 已找到' : '× 未找到',
+      checkedByName: item.checkedByName || '',
+    }))
+}
+
+async function openAssigneeCorrection(item: any) {
+  if (!canCorrectInstanceAssignee.value || item.result !== 'matched' || item.instanceStatus !== '在用') return
+  correctionItem.value = item
+  correctionForm.value = {
+    assignee: item.proposedAssignee || item.holder || '',
+    department: item.proposedDepartment || item.departmentId || '',
+    reason: item.assigneeCorrectionReason || '',
+  }
+  try {
+    const { data } = await getAssigneeDepartmentOptions()
+    correctionDepartments.value = data
+    correctionVisible.value = true
+  } catch (error) {
+    ElMessage.error(handleApiError(error))
+  }
+}
+
+async function saveAssigneeCorrection() {
+  const item = correctionItem.value
+  if (!item || !correctionForm.value.assignee.trim()) {
+    ElMessage.warning('请输入新的使用人')
+    return
+  }
+  if (!correctionForm.value.department && !item.departmentId) {
+    ElMessage.warning('该实例没有当前部门，请选择部门')
+    return
+  }
+  const wasNeedsReview = correctionNeedsReview.value
+  correctionSaving.value = true
+  try {
+    const { data } = await updateInventoryInstanceAssigneeCorrection(taskId, item.id, {
+      action: 'save',
+      assignee: correctionForm.value.assignee.trim(),
+      ...(correctionForm.value.department ? { department: correctionForm.value.department } : {}),
+      reason: correctionForm.value.reason.trim(),
+    })
+    const sourceItem = instanceItems.value.find((entry: any) => entry.id === item.id)
+    if (sourceItem) Object.assign(sourceItem, data)
+    Object.assign(item, data)
+    refreshInstanceRecentScans()
+    correctionVisible.value = false
+    ElMessage.success(wasNeedsReview ? '更正已重新确认，待盘点审批' : '更正已记录，待盘点审批')
+  } catch (error) {
+    ElMessage.error(handleApiError(error))
+  } finally {
+    correctionSaving.value = false
+  }
+}
+
+async function clearAssigneeCorrection() {
+  const item = correctionItem.value
+  if (!item) return
+  correctionSaving.value = true
+  try {
+    const { data } = await updateInventoryInstanceAssigneeCorrection(taskId, item.id, { action: 'clear' })
+    const sourceItem = instanceItems.value.find((entry: any) => entry.id === item.id)
+    if (sourceItem) Object.assign(sourceItem, data)
+    Object.assign(item, data)
+    refreshInstanceRecentScans()
+    correctionVisible.value = false
+    ElMessage.success('已清除待更正信息')
+  } catch (error) {
+    ElMessage.error(handleApiError(error))
+  } finally {
+    correctionSaving.value = false
+  }
+}
+
 // 弹窗状态
 const showResultModal = ref(false)
 const currentScanResult = ref<{ stockId: string; code: string; name: string; expected: number; actual: number | null; result: string } | null>(null)
@@ -146,11 +193,24 @@ async function fetchTaskData() {
       getInventoryTask(taskId),
       getInventoryProgress(taskId)
     ])
+    taskStatus.value = taskRes.data.status || ''
+    if (taskStatus.value !== 'in_progress') {
+      const statusText: Record<string, string> = {
+        pending: '任务尚未开始，请从盘点任务列表开始盘点',
+        pending_review: '任务已提交审核，暂不能继续盘点',
+        rejected: '任务已驳回，请从盘点任务列表重新开始',
+        completed: '任务已完成，不能继续盘点',
+        cancelled: '任务已作废，不能继续盘点',
+      }
+      ElMessage.warning(statusText[taskStatus.value] || '当前任务状态不允许盘点')
+      router.replace('/mobile/inventory')
+      return
+    }
     isInstanceTask.value = taskRes.data.inventoryKind === 'instance'
     taskInfo.value = {
       id: taskId,
       name: taskRes.data.name,
-      branch: taskRes.data.branch || '',
+      branch: (taskRes.data as any).branchName || taskRes.data.branch || '',
       totalItems: progressRes.data.totalItems,
       checkedItems: progressRes.data.checkedItems,
       surplusCount: progressRes.data.surplusCount,
@@ -165,17 +225,9 @@ async function fetchTaskData() {
 /** 实例盘：拉清单（最近扫描按核对时间倒序展示） */
 async function fetchInstanceItems() {
   try {
-    const { data } = await getInventoryScanItems(taskId)
-    instanceItems.value = data ?? []
-    recentScans.value = [...instanceItems.value]
-      .filter((i: any) => i.checkedAt)
-      .sort((a: any, b: any) => b.checkedAt.localeCompare(a.checkedAt))
-      .slice(0, 10)
-      .map((i: any) => ({
-        id: i.id, assetCode: i.instanceCode, assetName: i.assetName,
-        qty: i.result === 'matched' ? '✓ 已找到' : '✗ 未找到',
-        checkedByName: i.holder ? `持有人 ${i.holder}` : '', checkedAt: i.checkedAt,
-      }))
+    const { data } = await getInventoryScanItems(taskId, { page: 1, pageSize: 20 })
+    instanceItems.value = Array.isArray(data) ? data : (data.results || [])
+    refreshInstanceRecentScans()
   } catch (error) {
     console.error('Failed to fetch instance items:', error)
   }
@@ -194,7 +246,7 @@ async function fetchRecentChecks() {
 
 // 扫码处理 — 台账盘：查台账行弹数量确认；实例盘：按内部编号/序列号直接打钩
 const handleScan = async () => {
-  if (!canManageInventory.value) return
+  if (!canManageInventory.value || taskStatus.value !== 'in_progress') return
   if (!scanInput.value.trim()) return
 
   if (isInstanceTask.value) {
@@ -225,6 +277,7 @@ const handleScan = async () => {
     showResultModal.value = true
   } catch (error) {
     ElMessage.error(handleApiError(error))
+    await fetchTaskData()
   } finally {
     isScanning.value = false
   }
@@ -232,11 +285,18 @@ const handleScan = async () => {
 
 /** 实例盘扫码：清单内精确匹配内部编号或序列号，找到即打钩 */
 const handleInstanceScan = async () => {
+  if (taskStatus.value !== 'in_progress') return
   const code = scanInput.value.trim()
   isScanning.value = true
   try {
-    const target = instanceItems.value.find((x: any) =>
+    let target = instanceItems.value.find((x: any) =>
       x.instanceCode === code || (x.serialNumber && x.serialNumber === code))
+    if (!target) {
+      const { data } = await getInventoryScanItems(taskId, { code, page: 1, pageSize: 1 })
+      const matches = Array.isArray(data) ? data : (data.results || [])
+      target = matches[0]
+      if (target) instanceItems.value.push(target)
+    }
     if (!target) {
       ElMessage.warning(`清单中未找到「${code}」`)
       return
@@ -246,11 +306,17 @@ const handleInstanceScan = async () => {
       scanInput.value = ''
       return
     }
-    await checkInventoryInstance(taskId, { instanceId: target.instance, found: true })
-    target.result = 'matched'
-    ElMessage.success(`已核对：${target.instanceCode}（${target.assetName}${target.holder ? ' · ' + target.holder : ''}）`)
+    const { data } = await checkInventoryInstance(taskId, { instanceId: target.instance, found: true })
+    const existing = instanceItems.value.find((item: any) => item.id === data.id)
+    if (existing) Object.assign(existing, data)
+    else instanceItems.value.push(data)
+    refreshInstanceRecentScans()
+    ElMessage.success(`已核对：${data.instanceCode}（${data.assetName}${data.holder ? ' · ' + data.holder : ''}）`)
     scanInput.value = ''
-    await fetchTaskData()
+    const { data: progressData } = await getInventoryProgress(taskId)
+    taskInfo.value.checkedItems = progressData.checkedItems
+    taskInfo.value.surplusCount = progressData.surplusCount
+    taskInfo.value.missingCount = progressData.missingCount
   } catch (error) {
     ElMessage.error(handleApiError(error))
   } finally {
@@ -260,7 +326,7 @@ const handleInstanceScan = async () => {
 
 // 确认盘点结果
 const confirmScan = async () => {
-  if (!canManageInventory.value) return
+  if (!canManageInventory.value || taskStatus.value !== 'in_progress') return
   if (!currentScanResult.value) return
 
   try {
@@ -273,9 +339,11 @@ const confirmScan = async () => {
     scanInput.value = ''
     ElMessage.success('盘点完成')
     // 刷新数据
-    await Promise.all([fetchTaskData(), fetchRecentChecks()])
+    await fetchTaskData()
+    if (taskStatus.value === 'in_progress' && !isInstanceTask.value) await fetchRecentChecks()
   } catch (error) {
     ElMessage.error(handleApiError(error))
+    await fetchTaskData()
   }
 }
 
@@ -284,13 +352,14 @@ const formatCheckTime = (value: string) => value ? value.slice(0, 16).replace('T
 
 // 完成盘点
 const finishInventory = async () => {
-  if (!canManageInventory.value) return
+  if (!canManageInventory.value || taskStatus.value !== 'in_progress') return
   try {
     await submitInventory(taskId)
     ElMessage.success('盘点已提交审核')
     router.back()
   } catch (error) {
     ElMessage.error(handleApiError(error))
+    await fetchTaskData()
   }
 }
 
@@ -306,6 +375,8 @@ const closePage = () => {
 
 // 键盘事件处理（监听扫码枪输入）
 const handleKeydown = (e: KeyboardEvent) => {
+  const target = e.target as HTMLElement | null
+  if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return
   if (e.key === 'Enter' && scanInput.value) {
     handleScan()
   }
@@ -314,8 +385,10 @@ const handleKeydown = (e: KeyboardEvent) => {
 onMounted(() => {
   if (!canManageInventory.value) return
   window.addEventListener('keydown', handleKeydown)
-  fetchTaskData()
-  fetchRecentChecks()
+  void (async () => {
+    await fetchTaskData()
+    if (taskStatus.value === 'in_progress' && !isInstanceTask.value) await fetchRecentChecks()
+  })()
 })
 
 onUnmounted(() => {
@@ -325,14 +398,14 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="mobile-scan-page">
+  <div class="mobile-scan-page" :class="{ 'has-mobile-tabbar': (route.path || '').startsWith('/mobile/inventory/') }">
     <!-- 顶部状态栏 -->
     <div class="status-bar">
       <div class="task-info">
         <h2 class="task-name">{{ taskInfo.name }}</h2>
         <span class="task-branch">{{ taskInfo.branch }}</span>
       </div>
-      <button class="close-btn" @click="closePage">
+      <button class="close-btn" type="button" aria-label="关闭盘点页面" @click="closePage">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <line x1="18" y1="6" x2="6" y2="18"/>
           <line x1="6" y1="6" x2="18" y2="18"/>
@@ -341,7 +414,7 @@ onUnmounted(() => {
     </div>
 
     <!-- 进度卡片 -->
-    <div class="progress-card">
+    <div class="progress-card" role="status" aria-live="polite">
       <div class="progress-ring">
         <svg viewBox="0 0 100 100">
           <circle
@@ -394,11 +467,11 @@ onUnmounted(() => {
           ref="scanInputRef"
           v-model="scanInput"
           type="text"
+          id="mobile-old-scan-input"
           :placeholder="isInstanceTask ? '扫描/输入内部编号或序列号，回车打钩' : '扫描或输入资产编号...'"
           class="scan-input"
-          @keyup.enter="handleScan"
         />
-        <button v-if="canManageInventory" class="scan-btn" @click="handleScan" :disabled="isScanning">
+        <button v-if="canManageInventory" type="button" aria-label="搜索并核对" class="scan-btn" @click="handleScan" :disabled="isScanning">
           <svg v-if="!isScanning" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="11" cy="11" r="8"/>
             <path d="M21 21l-4.35-4.35"/>
@@ -408,7 +481,7 @@ onUnmounted(() => {
             <path d="M12 6v6l4 2"/>
           </svg>
         </button>
-        <button v-if="canManageInventory && isInstanceTask" class="camera-toggle-btn" @click="toggleCamera" :class="{ active: showCamera }">
+        <button v-if="canManageInventory && isInstanceTask" type="button" :aria-label="showCamera ? '停止摄像头扫码' : '打开摄像头扫码'" class="camera-toggle-btn" @click="toggleCamera" :class="{ active: showCamera }">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
             <circle cx="12" cy="13" r="4"/>
@@ -421,7 +494,7 @@ onUnmounted(() => {
         <div class="camera-overlay">
           <div class="scan-frame"></div>
         </div>
-        <button class="camera-close-btn" @click="stopCamera">
+        <button class="camera-close-btn" type="button" aria-label="关闭摄像头" @click="stopCamera">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <line x1="18" y1="6" x2="6" y2="18"/>
             <line x1="6" y1="6" x2="18" y2="18"/>
@@ -429,7 +502,7 @@ onUnmounted(() => {
         </button>
       </div>
       <p class="scan-hint">支持扫码枪直接扫描，或手动输入编号后点击搜索</p>
-      <p v-if="!barcodeDetectorSupported && isInstanceTask" class="scan-hint camera-not-supported">当前浏览器不支持摄像头扫码，请使用手动输入</p>
+      <p v-if="cameraError" class="scan-hint camera-error" role="alert">{{ cameraError }}</p>
     </div>
 
     <!-- 异常统计 -->
@@ -469,6 +542,22 @@ onUnmounted(() => {
             <div class="recent-qty">
               数量: {{ scan.qty }}<span v-if="scan.checkedByName"> · {{ scan.checkedByName }}</span>
             </div>
+            <template v-if="isInstanceTask">
+              <div class="recent-holder">当前使用人：{{ scan.holder || '未登记' }} · {{ scan.department || '未登记部门' }}</div>
+              <div v-if="scan.correctionStatus && scan.correctionStatus !== 'none'" class="correction-summary">
+                <span>拟更正为：{{ scan.proposedAssignee }} · {{ scan.proposedDepartmentName || scan.department || '未登记部门' }}</span>
+                <span class="correction-state">{{ scan.correctionStatus === 'needs_review' ? '驳回后待复核' : scan.correctionStatus === 'applied' ? '已生效' : '待审批' }}</span>
+                <span v-if="scan.assigneeCorrectionReason">原因：{{ scan.assigneeCorrectionReason }}</span>
+              </div>
+              <button
+                v-if="canCorrectInstanceAssignee && scan.result === 'matched' && scan.instanceStatus === '在用' && scan.correctionStatus !== 'applied'"
+                type="button"
+                class="correction-open-btn"
+                @click="openAssigneeCorrection(scan)"
+              >
+                {{ scan.correctionStatus === 'needs_review' ? '复核使用人更正' : scan.correctionStatus === 'confirmed' ? '编辑待审批更正' : '使用人不符？更正' }}
+              </button>
+            </template>
           </div>
           <span class="recent-time">{{ formatCheckTime(scan.checkedAt) }}</span>
         </div>
@@ -494,10 +583,10 @@ onUnmounted(() => {
     </div>
 
     <!-- 盘点结果弹窗 -->
-    <div v-if="showResultModal" class="modal-overlay">
-      <div class="modal-content">
+    <div v-if="showResultModal" class="modal-overlay" role="presentation">
+      <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="mobile-inventory-result-title">
         <div class="modal-header">
-          <h3 class="modal-title">确认盘点数量</h3>
+          <h3 id="mobile-inventory-result-title" class="modal-title">确认盘点数量</h3>
         </div>
 
         <div class="modal-body">
@@ -520,9 +609,9 @@ onUnmounted(() => {
             <div class="qty-row actual">
               <span class="qty-label">实际数量</span>
               <div class="qty-input-group">
-                <button class="qty-btn minus" @click="actualQty = Math.max(0, actualQty - 1)">-</button>
+                <button class="qty-btn minus" type="button" aria-label="减少实际数量" @click="actualQty = Math.max(0, actualQty - 1)">-</button>
                 <input v-model="actualQty" type="number" class="qty-input" min="0" />
-                <button class="qty-btn plus" @click="actualQty++">+</button>
+                <button class="qty-btn plus" type="button" aria-label="增加实际数量" @click="actualQty++">+</button>
               </div>
             </div>
           </div>
@@ -539,10 +628,45 @@ onUnmounted(() => {
         </div>
 
         <div class="modal-footer">
-          <button class="modal-btn cancel" @click="showResultModal = false">取消</button>
-          <button v-if="canManageInventory" class="modal-btn confirm" @click="confirmScan">确认</button>
+          <button class="modal-btn cancel" type="button" @click="showResultModal = false">取消</button>
+          <button v-if="canManageInventory" class="modal-btn confirm" type="button" @click="confirmScan">确认</button>
         </div>
       </div>
+    </div>
+
+    <div v-if="correctionVisible && correctionItem" class="modal-overlay correction-overlay" role="presentation">
+      <form class="correction-dialog" role="dialog" aria-modal="true" aria-labelledby="mobile-assignee-correction-title" @submit.prevent="saveAssigneeCorrection">
+        <div class="modal-header">
+          <h3 id="mobile-assignee-correction-title" class="modal-title">
+            {{ correctionNeedsReview ? '复核使用人更正' : '记录使用人更正' }}
+          </h3>
+          <button type="button" class="correction-close" aria-label="关闭更正表单" @click="correctionVisible = false">×</button>
+        </div>
+        <div class="correction-body">
+          <p class="correction-instance">{{ correctionItem.instanceCode }} · {{ correctionItem.assetName }}</p>
+          <p v-if="correctionNeedsReview" class="correction-review-hint">盘点任务曾被驳回，请重新核对并确认这项更正仍然适用。</p>
+          <p class="correction-current">当前使用人：{{ correctionItem.holder || '未登记' }} · {{ correctionItem.department || '未登记部门' }}</p>
+          <label class="correction-label" for="mobile-correction-assignee">拟使用人</label>
+          <input id="mobile-correction-assignee" v-model="correctionForm.assignee" class="correction-input" maxlength="100" required />
+          <label class="correction-label" for="mobile-correction-department">拟部门</label>
+          <select id="mobile-correction-department" v-model="correctionForm.department" class="correction-input">
+            <option value="">沿用当前部门（{{ correctionItem.department || '未登记' }}）</option>
+            <option v-for="department in correctionDepartments" :key="department.id" :value="department.id">{{ department.name }}</option>
+          </select>
+          <p v-if="!correctionItem.departmentId" class="correction-review-hint">该实例当前没有部门，请从列表中选择一个部门。</p>
+          <label class="correction-label" for="mobile-correction-reason">更正原因</label>
+          <textarea id="mobile-correction-reason" v-model="correctionForm.reason" class="correction-input correction-reason" maxlength="500" placeholder="说明现场核对情况（选填）" />
+        </div>
+        <div class="correction-footer">
+          <button v-if="correctionItem.correctionStatus && correctionItem.correctionStatus !== 'none'" type="button" class="correction-clear-btn" :disabled="correctionSaving" @click="clearAssigneeCorrection">
+            清除待更正信息
+          </button>
+          <button type="button" class="correction-cancel-btn" :disabled="correctionSaving" @click="correctionVisible = false">取消</button>
+          <button type="submit" class="correction-save-btn" :disabled="correctionSaving">
+            {{ correctionSaving ? '保存中…' : correctionNeedsReview ? '确认仍需更正' : '保存待审批更正' }}
+          </button>
+        </div>
+      </form>
     </div>
   </div>
 </template>
@@ -552,7 +676,7 @@ onUnmounted(() => {
 .mobile-scan-page {
   min-height: 100vh;
   background: var(--color-bg-page);
-  padding-bottom: 80px;
+  padding-bottom: calc(180px + env(safe-area-inset-bottom));
   max-width: 480px;
   margin: 0 auto;
 }
@@ -588,8 +712,8 @@ onUnmounted(() => {
 }
 
 .close-btn {
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -706,8 +830,8 @@ onUnmounted(() => {
 }
 
 .scan-btn {
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -742,13 +866,13 @@ onUnmounted(() => {
   margin-top: var(--space-2);
 }
 
-.camera-not-supported {
+.camera-error {
   color: var(--color-warning);
 }
 
 .camera-toggle-btn {
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -808,8 +932,8 @@ onUnmounted(() => {
   position: absolute;
   top: 8px;
   right: 8px;
-  width: 32px;
-  height: 32px;
+  width: 44px;
+  height: 44px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -967,6 +1091,75 @@ onUnmounted(() => {
   color: var(--color-text-tertiary);
 }
 
+.recent-holder, .correction-summary {
+  margin-top: 6px;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.correction-summary { display: flex; flex-direction: column; gap: 3px; color: var(--color-warning); }
+.correction-state { font-weight: 600; }
+.correction-open-btn {
+  min-height: 40px;
+  margin-top: 8px;
+  padding: 0 12px;
+  border: 1px solid var(--color-primary-300);
+  border-radius: 8px;
+  color: var(--color-primary-700);
+  background: var(--color-primary-50);
+  font-size: var(--text-sm);
+}
+
+.correction-overlay { z-index: 30; padding: 16px; }
+.correction-dialog {
+  width: min(100%, 440px);
+  max-height: calc(100dvh - 32px - env(safe-area-inset-bottom));
+  overflow: auto;
+  border-radius: 14px;
+  background: var(--color-bg-card);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, .24);
+}
+.correction-close {
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 24px;
+}
+.correction-body { display: flex; flex-direction: column; gap: 8px; padding: 16px; }
+.correction-instance { margin: 0; color: var(--color-primary-700); font-weight: 600; overflow-wrap: anywhere; }
+.correction-current, .correction-review-hint { margin: 0; color: var(--color-text-secondary); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.correction-review-hint { color: var(--color-warning); }
+.correction-label { margin-top: 4px; color: var(--color-text-primary); font-size: var(--text-sm); font-weight: 600; }
+.correction-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-bg-elevated);
+  color: var(--color-text-primary);
+  font: inherit;
+  box-sizing: border-box;
+}
+.correction-reason { min-height: 80px; resize: vertical; }
+.correction-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--color-border);
+}
+.correction-footer button { min-height: 40px; padding: 0 12px; border-radius: 8px; font-size: var(--text-sm); }
+.correction-clear-btn, .correction-cancel-btn { border: 1px solid var(--color-border); background: var(--color-bg-elevated); color: var(--color-text-primary); }
+.correction-clear-btn { margin-right: auto; }
+.correction-save-btn { border: 1px solid var(--color-primary-500); background: var(--color-primary-500); color: #fff; }
+.correction-footer button:disabled { opacity: .6; }
+
 .recent-time {
   font-size: var(--text-xs);
   color: var(--color-text-tertiary);
@@ -981,10 +1174,15 @@ onUnmounted(() => {
   display: flex;
   gap: var(--space-3);
   padding: var(--space-4);
+  padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom));
   background: var(--color-bg-card);
   border-top: 1px solid var(--color-border);
   max-width: 480px;
   margin: 0 auto;
+}
+
+.mobile-scan-page.has-mobile-tabbar .bottom-bar {
+  bottom: calc(64px + env(safe-area-inset-bottom));
 }
 
 .bottom-btn {

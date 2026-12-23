@@ -373,11 +373,14 @@ export interface InventoryTask {
   name: string
   branchId?: string
   branch?: string
+  branchName?: string
   categoryId?: string
   stockBin?: StockBinType
   kind?: InventoryKindType
   department?: string
   inventoryKind?: InventoryKindType
+  totalCount?: number
+  checkedCount?: number
   status: InventoryTaskStatusType
   missedRule: MissedRuleType
   repeatRule: RepeatRuleType
@@ -422,11 +425,21 @@ export interface InventoryInstanceItem {
   assetName: string
   holder: string
   department: string
+  departmentId?: string | null
   result: 'matched' | 'missing' | 'unchecked'
   checkCount: number
   checkedBy?: string
   checkedAt?: string
   remarks?: string
+  correctionStatus?: 'none' | 'needs_review' | 'confirmed' | 'applied'
+  proposedAssignee?: string
+  proposedDepartment?: string | null
+  proposedDepartmentName?: string
+  assigneeCorrectionReason?: string
+  correctionSubmittedByName?: string
+  correctionSubmittedAt?: string | null
+  assigneeBeforeSnapshot?: string
+  departmentBeforeSnapshot?: string
   createdAt: string
   updatedAt: string
 }
@@ -548,15 +561,20 @@ export type ApiError = {
 } & Record<string, string | string[] | undefined>
 
 /** 登录请求 */
+export type LoginClientType = 'desktop' | 'mobile'
+
 export interface LoginRequest {
   phone: string
   password: string
+  client_type: LoginClientType
+  confirm_replace?: boolean
 }
 
 /** 登录响应 */
 export interface LoginResponse {
   token: string
   expiresAt: string
+  clientType: LoginClientType
   user: User
 }
 
@@ -566,6 +584,8 @@ export interface LoginResponse {
 export interface PaginationParams {
   page?: number
   pageSize?: number
+  keyword?: string
+  code?: string
 }
 
 // ============ 报表类型 ============

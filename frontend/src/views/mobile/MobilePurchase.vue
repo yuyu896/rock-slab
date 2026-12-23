@@ -7,7 +7,7 @@ import { getCategories } from '@/api/categories'
 import { getBranches } from '@/api/branches'
 import { useUserStore } from '@/store/user'
 import { handleApiError } from '@/utils/request'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from 'element-plus/es/components/message/index.mjs'
 import type { Category, Branch } from '@/types'
 import { canManageTransfer } from '@/utils/permissionGroups'
 
@@ -144,7 +144,7 @@ onMounted(() => {
   <div class="purchase-page">
     <!-- 头部 -->
     <div class="page-header">
-      <button class="back-btn" @click="goBack">
+      <button type="button" class="back-btn" aria-label="返回上一页" @click="goBack">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <polyline points="15 18 9 12 15 6"/>
         </svg>
@@ -156,28 +156,32 @@ onMounted(() => {
     <!-- 表单 -->
     <div class="form-section">
       <div class="form-group">
-        <label class="form-label">资产编号 <span class="required">*</span></label>
+        <label class="form-label" for="purchase-asset-code">资产编号 <span class="required">*</span></label>
         <input
           v-model="form.资产编号"
+          id="purchase-asset-code"
           type="text"
           class="form-input"
+          aria-required="true"
           placeholder="须在品目字典登记"
         />
       </div>
 
       <div class="form-group">
-        <label class="form-label">资产名称 <span class="required">*</span></label>
+        <label class="form-label" for="purchase-asset-name">资产名称 <span class="required">*</span></label>
         <input
           v-model="form.资产名称"
+          id="purchase-asset-name"
           type="text"
           class="form-input"
+          aria-required="true"
           placeholder="请输入资产名称"
         />
       </div>
 
       <div class="form-group">
-        <label class="form-label">资产类目</label>
-        <select v-model="form.资产类目" class="form-select">
+        <label class="form-label" for="purchase-asset-category">资产类目</label>
+        <select id="purchase-asset-category" v-model="form.资产类目" class="form-select">
           <option value="">请选择类目</option>
           <option v-for="cat in categories" :key="cat.id" :value="cat.资产类目">
             {{ cat.资产类目 }}
@@ -186,9 +190,10 @@ onMounted(() => {
       </div>
 
       <div class="form-group">
-        <label class="form-label">物品分类</label>
+        <label class="form-label" for="purchase-item-category">物品分类</label>
         <input
           v-model="form.物品分类"
+          id="purchase-item-category"
           type="text"
           class="form-input"
           placeholder="请输入物品分类"
@@ -196,17 +201,17 @@ onMounted(() => {
       </div>
 
       <div class="form-group">
-        <label class="form-label">数量 <span class="required">*</span></label>
+        <label class="form-label" for="purchase-quantity">数量 <span class="required">*</span></label>
         <div class="qty-input-group">
-          <button class="qty-btn" @click="form.数量 = Math.max(1, form.数量 - 1)">-</button>
-          <input v-model.number="form.数量" type="number" class="form-input qty-input" min="1" />
-          <button class="qty-btn" @click="form.数量++">+</button>
+          <button type="button" class="qty-btn" aria-label="减少数量" @click="form.数量 = Math.max(1, form.数量 - 1)">-</button>
+          <input id="purchase-quantity" v-model.number="form.数量" type="number" class="form-input qty-input" min="1" aria-required="true" />
+          <button type="button" class="qty-btn" aria-label="增加数量" @click="form.数量++">+</button>
         </div>
       </div>
 
       <div class="form-group">
-        <label class="form-label">所属分公司</label>
-        <select v-model="form.分公司" class="form-select">
+        <label class="form-label" for="purchase-branch">所属分公司</label>
+        <select id="purchase-branch" v-model="form.分公司" class="form-select">
           <option value="">请选择分公司</option>
           <option v-for="branch in branches" :key="branch.id" :value="branch.name">
             {{ branch.name }}
@@ -215,9 +220,10 @@ onMounted(() => {
       </div>
 
       <div class="form-group">
-        <label class="form-label">备注</label>
+        <label class="form-label" for="purchase-note">备注</label>
         <textarea
           v-model="form.备注"
+          id="purchase-note"
           class="form-textarea"
           placeholder="请输入备注信息"
           rows="3"
@@ -241,7 +247,7 @@ onMounted(() => {
 .purchase-page {
   min-height: 100vh;
   background: var(--color-bg-page);
-  padding-bottom: 100px;
+  padding-bottom: calc(180px + env(safe-area-inset-bottom));
 }
 
 .page-header {
@@ -268,8 +274,8 @@ onMounted(() => {
 }
 
 .back-btn {
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -287,6 +293,7 @@ onMounted(() => {
 
 .form-section {
   padding: var(--space-4);
+  padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom));
 }
 
 .form-group {
@@ -371,13 +378,16 @@ onMounted(() => {
 
 .submit-section {
   position: fixed;
-  bottom: 0;
+  bottom: calc(64px + env(safe-area-inset-bottom));
   left: 0;
   right: 0;
   padding: var(--space-4);
+  padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom));
   background: var(--color-bg-card);
   border-top: 1px solid var(--color-border);
   max-width: 480px;
+  width: 100%;
+  box-sizing: border-box;
   margin: 0 auto;
 }
 
@@ -394,8 +404,8 @@ onMounted(() => {
 }
 
 .submit-actions { display: flex; gap: var(--space-3); }
-.draft-btn { flex: 1; height: 48px; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-bg-card); color: var(--color-text-primary); font-size: 15px; cursor: pointer; }
-.submit-btn { flex: 1; }
+.draft-btn { flex: 1; min-width: 0; height: 48px; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-bg-card); color: var(--color-text-primary); font-size: 15px; cursor: pointer; overflow-wrap: anywhere; }
+.submit-btn { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .draft-btn:disabled { opacity: .5; }
 
 .submit-btn:disabled {

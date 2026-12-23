@@ -3,7 +3,8 @@ import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { getTransfers, approveTransfer, rejectTransfer } from '@/api/transfers'
 import { useUserStore } from '@/store/user'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus/es/components/message/index.mjs'
+import { ElMessageBox } from 'element-plus/es/components/message-box/index.mjs'
 import { transferDocSummary } from '@/types'
 import type { Transfer, TransferActionType } from '@/types'
 import { MY_DOCUMENT_OPERATIONS, TRANSFER_PERMISSION_OPERATIONS, type ActiveTransferActionType } from '@/utils/permissionGroups'
@@ -123,21 +124,27 @@ onMounted(() => {
     <!-- 头部 -->
     <div class="page-header">
       <h1>审批中心</h1>
-      <button v-if="canOpenMyApplications" class="my-applications-btn" @click="openMyApplications">我的申请</button>
+        <button v-if="canOpenMyApplications" type="button" class="my-applications-btn" @click="openMyApplications">我的申请</button>
       <span class="pending-count">{{ pendingApprovals.length }} 条待处理</span>
     </div>
 
     <!-- Tab 切换 -->
-    <div class="tab-bar">
+    <div class="tab-bar" role="tablist" aria-label="审批状态">
       <button
+        type="button"
+        role="tab"
         :class="{ active: activeTab === 'pending' }"
+        :aria-selected="activeTab === 'pending'"
         @click="activeTab = 'pending'"
       >
         待审批
         <span v-if="pendingApprovals.length" class="tab-badge">{{ pendingApprovals.length }}</span>
       </button>
       <button
+        type="button"
+        role="tab"
         :class="{ active: activeTab === 'done' }"
+        :aria-selected="activeTab === 'done'"
         @click="activeTab = 'done'"
       >
         已处理
@@ -151,12 +158,12 @@ onMounted(() => {
         :key="item.id"
         class="approval-card"
       >
-        <div class="card-header" @click="viewDetail(item)">
+        <button type="button" class="card-header" :aria-label="`查看${actionLabels[item.actionType || 'transfer']}审批详情`" @click="viewDetail(item)">
           <span class="type-tag">{{ actionLabels[item.actionType || 'transfer'] }}</span>
           <span class="time">{{ formatTime(item.createdAt) }}</span>
-        </div>
+        </button>
 
-        <div class="card-body" @click="viewDetail(item)">
+        <button type="button" class="card-body" :aria-label="`查看${transferDocSummary(item).name || '申请'}详情`" @click="viewDetail(item)">
           <h3 class="asset-name">{{ transferDocSummary(item).name }}</h3>
           <p class="asset-code">{{ transferDocSummary(item).code }}</p>
           <div class="flow-info">
@@ -167,7 +174,7 @@ onMounted(() => {
             <span class="to">{{ item.调入分公司 || '-' }}</span>
           </div>
           <p class="submitter">提交人：{{ item.创建人 || '-' }}</p>
-        </div>
+        </button>
 
         <div v-if="canApprove(item) && item.canOperate !== false" class="card-actions">
           <button class="reject-btn" @click="handleReject(item)">驳回</button>
@@ -241,7 +248,7 @@ onMounted(() => {
 }
 
 .my-applications-btn {
-  min-height: 36px;
+  min-height: 44px;
   padding: 0 10px;
   border: 1px solid var(--color-border);
   border-radius: 6px;
@@ -305,6 +312,11 @@ onMounted(() => {
 }
 
 .card-header {
+  width: 100%;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -342,6 +354,12 @@ onMounted(() => {
 }
 
 .card-body {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
   padding: var(--space-4);
   cursor: pointer;
 }

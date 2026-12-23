@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 const router = useRouter()
@@ -13,21 +13,29 @@ const isDesktop = !isIos && !isAndroid && !isWechat
 const installPromptEvent = ref<any>(null)
 const showInstallBtn = ref(false)
 
+function handleBeforeInstallPrompt(e: Event) {
+  e.preventDefault()
+  installPromptEvent.value = e
+  showInstallBtn.value = true
+}
+
 onMounted(() => {
   // 仅安卓非微信环境监听安装横幅事件；未触发则保持菜单图文兜底（厂商浏览器）
   if (isAndroid && !isWechat) {
-    window.addEventListener('beforeinstallprompt', (e: Event) => {
-      e.preventDefault()
-      installPromptEvent.value = e
-      showInstallBtn.value = true
-    }, { once: true })
+    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt, { once: true })
   }
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt)
 })
 
 async function doInstall() {
   if (!installPromptEvent.value) return
   installPromptEvent.value.prompt()
   await installPromptEvent.value.userChoice.catch(() => null)
+  installPromptEvent.value = null
+  showInstallBtn.value = false
 }
 
 function openApp() {

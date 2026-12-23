@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus/es/components/message/index.mjs'
+import { ElMessageBox } from 'element-plus/es/components/message-box/index.mjs'
 import { deleteTransferDraft, getTransfers, submitTransfer, withdrawTransfer } from '@/api/transfers'
 import { useUserStore } from '@/store/user'
 import { handleApiError } from '@/utils/request'
@@ -140,7 +141,7 @@ onMounted(fetchDocuments)
   <div class="my-transfers-page">
     <header class="page-header">
       <h1>我的申请</h1>
-      <button class="refresh-btn" aria-label="刷新" title="刷新" :disabled="loading" @click="fetchDocuments">↻</button>
+      <button class="refresh-btn" type="button" aria-label="刷新申请列表" title="刷新" :disabled="loading" @click="fetchDocuments">↻</button>
     </header>
 
     <div class="status-tabs" role="tablist" aria-label="单据状态">
@@ -177,10 +178,10 @@ onMounted(fetchDocuments)
 .my-transfers-page { min-height: 100%; padding: var(--space-4); }
 .page-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--space-4); }
 .page-header h1 { margin: 0; font-size: 20px; font-weight: 600; color: var(--color-text-primary); }
-.refresh-btn { width: 40px; height: 40px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-bg-card); color: var(--color-text-secondary); font-size: 22px; cursor: pointer; }
+.refresh-btn { width: 44px; height: 44px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-bg-card); color: var(--color-text-secondary); font-size: 22px; cursor: pointer; }
 .refresh-btn:disabled { opacity: .5; cursor: wait; }
 .status-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; margin-bottom: var(--space-4); border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-bg-elevated); }
-.status-tabs button { height: 38px; border: 0; border-radius: 6px; background: transparent; color: var(--color-text-secondary); font-size: 14px; cursor: pointer; }
+.status-tabs button { min-height: 44px; border: 0; border-radius: 6px; background: transparent; color: var(--color-text-secondary); font-size: 14px; cursor: pointer; }
 .status-tabs button.active { background: var(--color-bg-card); color: var(--color-primary-600); box-shadow: 0 1px 2px rgb(0 0 0 / 8%); }
 .document-list { display: flex; flex-direction: column; gap: var(--space-3); }
 .document-row { padding: var(--space-4); border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-bg-card); }
@@ -189,7 +190,7 @@ onMounted(fetchDocuments)
 .document-summary { margin-top: var(--space-2); overflow: hidden; color: var(--color-text-secondary); font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
 .document-date { margin-top: var(--space-1); color: var(--color-text-tertiary); font-size: 12px; }
 .document-actions { display: flex; gap: var(--space-2); margin-top: var(--space-3); }
-.document-actions button { flex: 1; height: 40px; border-radius: 6px; font-size: 14px; cursor: pointer; }
+.document-actions button { flex: 1; min-height: 44px; border-radius: 6px; font-size: 14px; cursor: pointer; }
 .edit-btn { border: 1px solid var(--color-border); background: var(--color-bg-card); color: var(--color-text-primary); }
 .submit-btn { border: 1px solid var(--color-primary-500); background: var(--color-primary-500); color: #fff; }
 .withdraw-btn { border: 1px solid var(--color-warning); background: var(--color-bg-card); color: var(--color-warning); }

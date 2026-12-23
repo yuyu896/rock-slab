@@ -53,9 +53,12 @@ def api_client():
 
 def _client_for(user):
     """Return an authenticated APIClient for the given user."""
-    from apps.authentication.models import ExpiringToken
+    from apps.authentication.models import ClientSessionToken
     client = APIClient()
-    token, _ = ExpiringToken.objects.get_or_create(user=user)
+    token, _ = ClientSessionToken.objects.get_or_create(
+        user=user,
+        client_type=ClientSessionToken.CLIENT_DESKTOP,
+    )
     client.credentials(HTTP_AUTHORIZATION=f'Token {token.key}')
     return client
 

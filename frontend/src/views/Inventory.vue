@@ -401,12 +401,14 @@ const confirmApprove = async () => {
   if (!can('review_inventory') || !task) return
   try {
     await approveInventory(task.id)
-    ElMessage.success('审批已通过，差异已生成调整单入账')
+    ElMessage.success(task.inventoryKind === 'instance'
+      ? '审批已通过，盘点任务及已确认实例更正已生效'
+      : '审批已通过，差异已生成调整单入账')
     approvePreviewVisible.value = false
     await fetchTasks()
   } catch (error) {
     approvePreviewRef.value?.done()
-    ElMessage.error(handleApiError(error))
+    ElMessage.error(`审批未完成，盘点任务和关联更正均未生效：${handleApiError(error)}`)
   }
 }
 

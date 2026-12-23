@@ -70,6 +70,12 @@ export function handleApiError(error: unknown): string {
       if (messages.length > 0) return messages.join('；')
     }
   }
+  if (axios.isAxiosError(error)) {
+    if (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT') {
+      return '请求超时，提交结果可能未确认，请刷新确认后再重试'
+    }
+    return '网络连接失败，提交结果可能未确认，请检查网络并刷新确认后再重试'
+  }
   if (error instanceof Error) return error.message
   return '请求失败，请稍后重试'
 }

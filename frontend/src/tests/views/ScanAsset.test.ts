@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 
 const permissionState = vi.hoisted(() => ({
@@ -6,6 +6,9 @@ const permissionState = vi.hoisted(() => ({
 }))
 
 vi.mock('element-plus', () => ({
+  ElMessage: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
+}))
+vi.mock('element-plus/es/components/message/index.mjs', () => ({
   ElMessage: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
 }))
 
@@ -30,15 +33,15 @@ vi.mock('@/api/assets', () => ({
 
 vi.mock('@/api/inventories', () => ({
   getInventoryTasks: vi.fn(),
-  getInventoryReport: vi.fn(),
+  getInventoryScanItems: vi.fn(),
   checkInventoryInstance: vi.fn(),
 }))
 
 import { ref } from 'vue'
 import ScanAsset from '@/views/mobile/ScanAsset.vue'
 import { getAssetStocks, getFixedAssets } from '@/api/assets'
-import { checkInventoryInstance, getInventoryReport, getInventoryTasks } from '@/api/inventories'
-import { ElMessage } from 'element-plus'
+import { checkInventoryInstance, getInventoryScanItems, getInventoryTasks } from '@/api/inventories'
+import { ElMessage } from 'element-plus/es/components/message/index.mjs'
 
 const items = [
   { instance: 'i-1', instanceCode: 'A-a00008-BJ001-1', serialNumber: 'SN1', assetName: '笔记本电脑', holder: '张三', result: 'pending' },
@@ -59,11 +62,18 @@ describe('ScanAsset 统一扫码器', () => {
     vi.mocked(getInventoryTasks).mockResolvedValue({
       data: { results: [{ id: 't-1', name: '年度盘点', inventoryKind: 'instance' }] },
     } as any)
-    vi.mocked(getInventoryReport).mockResolvedValue({ data: { items } } as any)
+    vi.mocked(getInventoryScanItems).mockImplementation(async (_id, params) => ({
+      data: { results: params?.code ? items.filter(item => item.instanceCode === params.code || item.serialNumber === params.code) : items },
+    } as any))
     vi.mocked(getAssetStocks).mockResolvedValue({ data: { results: [] } } as any)
     vi.mocked(getFixedAssets).mockResolvedValue({
       data: { results: [{ id: 'fa-1', 内部编号: 'A-a00008-BJ001-1', itemName: '笔记本电脑', 当前状态: '在用', 使用人: '张三', branchName: '北京分公司' }] },
     } as any)
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
   })
 
   it('默认查询模式；有进行中实例盘任务时露出盘点开关', async () => {
@@ -77,6 +87,41 @@ describe('ScanAsset 统一扫码器', () => {
     const wrapper = await mountScanner()
     expect(wrapper.find('.start-btn').exists()).toBe(true)
     expect(wrapper.find('video').attributes('srcobject')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('允许相机后扫描触发查询；网络失败时显示可恢复错误且可停止相机', async () => {
+    const track = { stop: vi.fn() }
+    vi.stubGlobal('navigator', {
+      mediaDevices: { getUserMedia: vi.fn().mockResolvedValue({ getTracks: () => [track] }) },
+    })
+    const detect = vi.fn().mockResolvedValue([{ rawValue: 'A-a00008-BJ001-1' }])
+    vi.stubGlobal('BarcodeDetector', class {
+      detect = detect
+    })
+    vi.mocked(getFixedAssets).mockRejectedValue(new Error('network unavailable'))
+
+    const wrapper = await mountScanner()
+    Object.defineProperty(wrapper.find('video').element, 'srcObject', { value: null, writable: true, configurable: true })
+    Object.defineProperty(wrapper.find('video').element, 'readyState', { value: 4, configurable: true })
+    Object.defineProperty(wrapper.find('video').element, 'videoWidth', { value: 1280, configurable: true })
+    Object.defineProperty(wrapper.find('video').element, 'videoHeight', { value: 720, configurable: true })
+    vi.useFakeTimers()
+    await wrapper.find('.start-btn').trigger('click')
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(wrapper.find('.stop-btn').exists()).toBe(true)
+
+    await vi.advanceTimersByTimeAsync(400)
+    expect(detect).toHaveBeenCalled()
+    expect(getFixedAssets).toHaveBeenCalledWith({ keyword: 'A-a00008-BJ001-1', pageSize: 5 })
+    expect(ElMessage.error).toHaveBeenCalledWith('查询失败')
+
+    await wrapper.find('.stop-btn').trigger('click')
+    expect(track.stop).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('.start-btn').exists()).toBe(true)
     wrapper.unmount()
   })
 

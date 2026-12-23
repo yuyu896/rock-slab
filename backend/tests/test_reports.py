@@ -41,10 +41,13 @@ def _grant_report_access(user):
 
 
 def _seed_purchase(branch, code, qty, amount, when, client_user=None):
-    from apps.authentication.models import ExpiringToken
+    from apps.authentication.models import ClientSessionToken
     from rest_framework.test import APIClient
     client = APIClient()
-    token, _ = ExpiringToken.objects.get_or_create(user=client_user)
+    token, _ = ClientSessionToken.objects.get_or_create(
+        user=client_user,
+        client_type=ClientSessionToken.CLIENT_DESKTOP,
+    )
     client.credentials(HTTP_AUTHORIZATION=f'Token {token.key}')
     resp = client.post('/api/transfers/purchase', {
         '调拨日期': str(when), '调入分公司': branch.name,

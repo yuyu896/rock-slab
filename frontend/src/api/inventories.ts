@@ -49,6 +49,17 @@ export function checkInventoryInstance(id: string, data: { instanceId: string; f
   return request.post<InventoryInstanceItem>(`/api/inventories/${id}/check-instance`, data)
 }
 
+/** Record or reconfirm an instance assignee correction for inventory approval. */
+export function updateInventoryInstanceAssigneeCorrection(
+  taskId: string,
+  itemId: string,
+  data: { action: 'save' | 'confirm' | 'clear'; assignee?: string; department?: string; reason?: string },
+) {
+  return request.post<InventoryInstanceItem>(
+    `/api/inventories/${taskId}/instance-items/${itemId}/assignee-correction`, data,
+  )
+}
+
 /** 提交审核 */
 export function submitInventory(id: string) {
   return request.post<InventoryTask>(`/api/inventories/${id}/submit`)
@@ -80,8 +91,10 @@ export function getInventoryReport(id: string) {
 }
 
 /** 移动端活动实例盘扫码清单（不包含盘点报告汇总） */
-export function getInventoryScanItems(id: string) {
-  return request.get<InventoryInstanceItem[]>(`/api/inventories/${id}/scan-items`)
+export function getInventoryScanItems(id: string, params?: PaginationParams & { code?: string }) {
+  return request.get<InventoryInstanceItem[] | PaginatedResponse<InventoryInstanceItem>>(
+    `/api/inventories/${id}/scan-items`, { params },
+  )
 }
 
 /** 盘点进度 */

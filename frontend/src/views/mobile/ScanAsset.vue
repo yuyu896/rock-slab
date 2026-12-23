@@ -2,8 +2,8 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { getAssetStocks, getFixedAssets } from '@/api/assets'
-import { checkInventoryInstance, getInventoryReport, getInventoryTasks } from '@/api/inventories'
-import { ElMessage } from 'element-plus'
+import { checkInventoryInstance, getInventoryScanItems, getInventoryTasks } from '@/api/inventories'
+import { ElMessage } from 'element-plus/es/components/message/index.mjs'
 import { useBarcodeScanner } from '@/composables/useBarcodeScanner'
 import { useUserStore } from '@/store/user'
 import type { AssetStock, FixedAsset } from '@/types'
@@ -42,8 +42,8 @@ async function selectTask(id: string) {
   if (!userStore.can('edit_inventory')) return
   invLoading.value = true
   try {
-    const { data } = await getInventoryReport(id)
-    instanceItems.value = (data as any).items ?? []
+    const { data } = await getInventoryScanItems(id, { page: 1, pageSize: 20 })
+    instanceItems.value = Array.isArray(data) ? data : ((data as any).results || [])
     selectedTaskId.value = id
     selectedTaskName.value = invTasks.value.find(t => t.id === id)?.name || '盘点任务'
     mode.value = 'inventory'
@@ -194,8 +194,14 @@ async function handleInventoryScan(code: string) {
   if (!selectedTaskId.value) return
   busy.value = true
   try {
-    const target = instanceItems.value.find(x =>
+    let target = instanceItems.value.find(x =>
       x.instanceCode === code || (x.serialNumber && x.serialNumber === code))
+    if (!target) {
+      const { data } = await getInventoryScanItems(selectedTaskId.value, { code, page: 1, pageSize: 1 })
+      const matches = Array.isArray(data) ? data : ((data as any).results || [])
+      target = matches[0]
+      if (target) instanceItems.value.push(target)
+    }
     if (!target) {
       flow.value.unshift({ id: ++flowSeq, type: 'unknown', text: `清单外：${code}` })
       feedback(false)
@@ -240,9 +246,10 @@ onMounted(async () => {
 
     <!-- 模式开关：盘点项仅在有进行中实例盘任务时出现 -->
     <div class="mode-switch">
-      <button class="mode-btn" :class="{ active: mode === 'query' }" @click="switchMode('query')">查询</button>
+      <button type="button" class="mode-btn" :class="{ active: mode === 'query' }" @click="switchMode('query')">查询</button>
       <button
         v-if="userStore.can('edit_inventory') && invTasks.length"
+        type="button"
         class="mode-btn"
         :class="{ active: mode === 'inventory' }"
         @click="switchMode('inventory')"
@@ -252,15 +259,15 @@ onMounted(async () => {
     <!-- 扫码会话区 -->
     <div class="camera-zone">
       <video v-show="scanner.active.value" ref="videoRef" class="camera-video" playsinline muted></video>
-      <button v-if="!scanner.active.value" class="start-btn" @click="startScan()">
+      <button v-if="!scanner.active.value" type="button" class="start-btn" @click="startScan()">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/>
           <line x1="7" y1="12" x2="17" y2="12"/>
         </svg>
         <span>开始扫码</span>
       </button>
-      <button v-else class="stop-btn" @click="scanner.stop()">停止扫码</button>
-      <p v-if="scanner.error.value" class="camera-error">{{ scanner.error.value }}</p>
+      <button v-else type="button" class="stop-btn" @click="scanner.stop()">停止扫码</button>
+      <p v-if="scanner.error.value" class="camera-error" role="alert">{{ scanner.error.value }}</p>
       <p v-if="scanner.active.value" class="scan-debug">引擎 {{ scanner.engine }} · {{ scanner.resolution.value }} · 已分析 {{ scanner.frames.value }} 帧 · 音频 {{ audioState }}{{ scanner.lastError.value ? ' · ' + scanner.lastError.value : '' }}</p>
     </div>
 
@@ -270,6 +277,8 @@ onMounted(async () => {
         v-model="scanInput"
         type="text"
         class="manual-input"
+        id="mobile-scan-input"
+        aria-label="扫码枪或手动输入资产编号"
         placeholder="扫码枪或手动输入编号，回车确认"
         @keydown="handleKeydown"
       />
@@ -277,8 +286,8 @@ onMounted(async () => {
 
     <!-- 查询模式：资产卡片 -->
     <template v-if="mode === 'query'">
-      <p v-if="queryLoading" class="hint-text">查询中…</p>
-      <div v-if="card" class="asset-card" @click="viewDetail">
+      <p v-if="queryLoading" class="hint-text" aria-live="polite">查询中…</p>
+      <button v-if="card" class="asset-card" type="button" aria-label="查看资产详情" @click="viewDetail">
         <div class="card-row card-code">{{ card.code }}</div>
         <div class="card-row card-name">{{ card.name }}</div>
         <div class="card-meta">
@@ -287,8 +296,8 @@ onMounted(async () => {
           <span v-if="card.branch">分公司：{{ card.branch }}</span>
         </div>
         <div v-if="card.stockId" class="card-link">查看详情 ›</div>
-      </div>
-      <p v-else-if="notFound" class="hint-text warn">未找到对应资产，可继续扫下一个</p>
+      </button>
+      <p v-else-if="notFound" class="hint-text warn" role="status" aria-live="polite">未找到对应资产，可继续扫下一个</p>
     </template>
 
     <!-- 盘点模式：任务选择 / 进度与流水 -->
@@ -308,7 +317,7 @@ onMounted(async () => {
           <span class="inv-name">{{ selectedTaskName }}</span>
           <span class="inv-count">{{ invProgress.matched }} / {{ invProgress.total }}</span>
         </div>
-        <div class="flow-list">
+        <div class="flow-list" aria-live="polite" aria-atomic="false">
           <div v-for="entry in flow" :key="entry.id" class="flow-item" :class="entry.type">
             <span class="flow-mark">{{ entry.type === 'ok' ? '✓' : entry.type === 'dup' ? '↻' : '⚠' }}</span>
             <span>{{ entry.text }}</span>
@@ -326,14 +335,14 @@ onMounted(async () => {
 .page-header h1 { font-size: 20px; font-weight: 600; color: var(--color-text-primary); }
 
 .mode-switch { display: flex; gap: var(--space-2); margin-bottom: var(--space-3); }
-.mode-btn { flex: 1; height: 40px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-bg-card); color: var(--color-text-secondary); font-size: 14px; cursor: pointer; }
+.mode-btn { flex: 1; min-height: 44px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-bg-card); color: var(--color-text-secondary); font-size: 14px; cursor: pointer; }
 .mode-btn.active { border-color: var(--color-primary-500); color: var(--color-primary-500); background: var(--color-primary-50); }
 
 .camera-zone { position: relative; height: 260px; border-radius: 14px; overflow: hidden; background: var(--color-bg-card); border: 1px solid var(--color-border); margin-bottom: var(--space-3); }
 .camera-video { width: 100%; height: 100%; object-fit: cover; }
 .start-btn { position: absolute; inset: 0; margin: auto; width: 150px; height: 96px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; border: 2px dashed var(--color-primary-500); border-radius: 16px; background: var(--color-bg-card); color: var(--color-primary-500); font-size: 15px; cursor: pointer; }
 .start-btn svg { width: 30px; height: 30px; }
-.stop-btn { position: absolute; right: 10px; bottom: 10px; padding: 6px 14px; border: none; border-radius: 8px; background: rgba(0,0,0,0.55); color: #fff; font-size: 12px; cursor: pointer; }
+.stop-btn { position: absolute; right: 10px; bottom: 10px; min-height: 44px; padding: 6px 14px; border: none; border-radius: 8px; background: rgba(0,0,0,0.55); color: #fff; font-size: 12px; cursor: pointer; }
 .camera-error { position: absolute; left: 0; right: 0; bottom: 10px; margin: 0; text-align: center; font-size: 12px; color: var(--color-warning); padding: 0 12px; }
 .scan-debug { position: absolute; left: 10px; top: 8px; margin: 0; font-size: 10px; color: rgba(255,255,255,0.75); font-family: var(--font-mono); text-shadow: 0 0 2px rgba(0,0,0,0.6); }
 
@@ -344,7 +353,7 @@ onMounted(async () => {
 .hint-text { font-size: 13px; color: var(--color-text-tertiary); text-align: center; }
 .hint-text.warn { color: var(--color-warning); }
 
-.asset-card { background: var(--color-bg-card); border: 1px solid var(--color-border); border-radius: 14px; padding: var(--space-4); }
+.asset-card { width: 100%; text-align: left; font: inherit; background: var(--color-bg-card); border: 1px solid var(--color-border); border-radius: 14px; padding: var(--space-4); }
 .card-code { font-family: var(--font-mono); font-size: 13px; color: var(--color-text-tertiary); }
 .card-name { font-size: 18px; font-weight: 600; color: var(--color-text-primary); margin: 4px 0 8px; }
 .card-meta { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--color-text-secondary); }

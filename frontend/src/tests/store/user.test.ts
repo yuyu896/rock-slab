@@ -41,8 +41,14 @@ describe('User Store', () => {
       } as any)
 
       const store = useUserStore()
-      await store.login('13900000000', 'test123456')
+      await store.login('13900000000', 'test123456', 'mobile')
 
+      expect(authApi.login).toHaveBeenCalledWith({
+        phone: '13900000000',
+        password: 'test123456',
+        client_type: 'mobile',
+        confirm_replace: false,
+      })
       expect(localStorage.getItem('rock_slab_token')).toBe('test-token-123')
       expect(store.profile).toEqual(mockUser)
       expect(store.isLoggedIn).toBe(true)
@@ -52,7 +58,7 @@ describe('User Store', () => {
       vi.mocked(authApi.login).mockRejectedValue(new Error('Invalid credentials'))
 
       const store = useUserStore()
-      await expect(store.login('13900000000', 'wrong')).rejects.toThrow()
+      await expect(store.login('13900000000', 'wrong', 'desktop')).rejects.toThrow()
 
       expect(localStorage.getItem('rock_slab_token')).toBeNull()
       expect(store.profile).toBeNull()

@@ -4,7 +4,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { transferDocSummary } from '@/types'
 import { getTransfer, approveTransfer, rejectTransfer } from '@/api/transfers'
 import { useUserStore } from '@/store/user'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus/es/components/message/index.mjs'
+import { ElMessageBox } from 'element-plus/es/components/message-box/index.mjs'
 import type { Transfer, TransferActionType } from '@/types'
 import { TRANSFER_PERMISSION_OPERATIONS } from '@/utils/permissionGroups'
 
@@ -98,7 +99,7 @@ onMounted(() => {
   <div class="approval-detail-page">
     <!-- 头部导航 -->
     <div class="page-header">
-      <button class="back-btn" @click="router.back()">
+      <button class="back-btn" type="button" aria-label="返回审批列表" @click="router.back()">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <polyline points="15 18 9 12 15 6"/>
         </svg>
@@ -205,8 +206,11 @@ onMounted(() => {
 
       <!-- 驳回输入 -->
       <div v-if="showRejectInput" class="reject-section">
+        <label for="mobile-reject-reason" class="reject-label">驳回原因</label>
         <textarea
           v-model="rejectReason"
+          id="mobile-reject-reason"
+          aria-required="true"
           placeholder="请输入驳回原因..."
           class="reject-input"
         />
@@ -228,7 +232,7 @@ onMounted(() => {
 <style scoped>
 .approval-detail-page {
   padding: var(--space-4);
-  padding-bottom: 100px;
+  padding-bottom: calc(120px + env(safe-area-inset-bottom));
 }
 
 .page-header {
@@ -239,8 +243,8 @@ onMounted(() => {
 }
 
 .back-btn {
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   border: none;
   border-radius: 10px;
   background: var(--color-bg-card);
@@ -311,6 +315,7 @@ onMounted(() => {
   font-family: var(--font-mono);
   color: var(--color-text-tertiary);
   margin: 4px 0 0;
+  overflow-wrap: anywhere;
 }
 
 .info-section {
@@ -343,12 +348,17 @@ onMounted(() => {
 .info-item .label {
   font-size: 14px;
   color: var(--color-text-tertiary);
+  flex: 0 0 auto;
 }
 
 .info-item .value {
   font-size: 14px;
   color: var(--color-text-primary);
   font-weight: 500;
+  min-width: 0;
+  max-width: 70%;
+  text-align: right;
+  overflow-wrap: anywhere;
 }
 
 .line-info { padding: var(--space-3) var(--space-4); border-top: 1px solid var(--color-border-light); }
@@ -356,7 +366,7 @@ onMounted(() => {
 .line-heading .asset-code { margin: 0; }
 .line-field { display: flex; justify-content: space-between; gap: var(--space-3); padding: 4px 0; }
 .line-field .value { text-align: right; overflow-wrap: anywhere; }
-.line-field-note .value { display: block; flex: 0 1 70%; height: 20px; line-height: 20px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.line-field-note .value { flex: 0 1 70%; min-width: 0; line-height: 1.5; overflow-wrap: anywhere; }
 
 .reject-section {
   background: var(--color-bg-card);
@@ -379,14 +389,17 @@ onMounted(() => {
 
 .action-section {
   position: fixed;
-  bottom: 0;
+  bottom: calc(64px + env(safe-area-inset-bottom));
   left: 0;
   right: 0;
   max-width: 480px;
+  width: 100%;
+  box-sizing: border-box;
   margin: 0 auto;
   display: flex;
   gap: var(--space-3);
   padding: var(--space-4);
+  padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom));
   background: var(--color-bg-card);
   border-top: 1px solid var(--color-border);
 }
@@ -394,6 +407,8 @@ onMounted(() => {
 .reject-btn,
 .approve-btn {
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
   height: 50px;
   border: none;
   border-radius: 10px;

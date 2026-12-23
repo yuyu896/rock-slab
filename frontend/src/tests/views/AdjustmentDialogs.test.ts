@@ -193,4 +193,33 @@ describe('ApprovePreviewDialog 审批差异预览（P3）', () => {
     await wrapper.find('.btn-primary').trigger('click')
     expect(wrapper.emitted('confirm')).toBeTruthy()
   })
+
+  it('实例盘审批预览列出使用人更正的前后值、原因、提出人和状态', async () => {
+    vi.mocked(getInventoryReport).mockResolvedValue({
+      data: {
+        task: { inventoryKind: 'instance', status: 'pending_review' },
+        items: [{
+          id: 'ii-1', instanceCode: 'PC-BJ-1', assetName: '办公电脑',
+          instanceStatus: '在用', serialNumber: 'SN-1', holder: '王五', department: '技术部',
+          result: 'matched', correctionStatus: 'confirmed',
+          assigneeBeforeSnapshot: '张三', departmentBeforeSnapshot: '行政部',
+          proposedAssignee: '王五', proposedDepartmentName: '技术部',
+          assigneeCorrectionReason: '现场领用关系核实', correctionSubmittedByName: '盘点员李四',
+        }],
+      },
+    } as any)
+
+    const wrapper = mount(ApprovePreviewDialog, {
+      props: { visible: true, taskId: 't1', taskName: '实例盘点' },
+    })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('PC-BJ-1')
+    expect(wrapper.text()).toMatch(/张三\s*\/\s*行政部/)
+    expect(wrapper.text()).toMatch(/王五\s*\/\s*技术部/)
+    expect(wrapper.text()).toContain('现场领用关系核实')
+    expect(wrapper.text()).toContain('盘点员李四')
+    expect(wrapper.text()).toContain('待审批')
+    expect(wrapper.find('.btn-primary').text()).toContain('通过并应用更正')
+  })
 })

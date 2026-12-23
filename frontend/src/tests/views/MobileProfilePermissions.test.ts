@@ -5,16 +5,19 @@ const state = vi.hoisted(() => ({
   isAdmin: false,
   permissions: [] as string[],
   push: vi.fn(),
+  replace: vi.fn(),
+  logout: vi.fn(),
   unreadCount: 0,
   fetchUnreadCount: vi.fn(),
 }))
 
-vi.mock('vue-router', () => ({ useRouter: () => ({ push: state.push }) }))
+vi.mock('vue-router', () => ({ useRouter: () => ({ push: state.push, replace: state.replace }) }))
 vi.mock('@/store/user', () => ({
   useUserStore: () => ({
     isAdmin: state.isAdmin,
     profile: { name: '测试员工', phone: '13800000000', role: 'staff' },
     can: (code: string) => state.isAdmin || state.permissions.includes(code),
+    logout: state.logout,
     canAccessPage: (page: string) => state.isAdmin || ({
       mobile_assets: ['view_asset_ledger'],
       mobile_my_documents: ['create_purchase', 'create_assignment'],
@@ -33,8 +36,16 @@ vi.mock('element-plus', () => ({
   ElMessageBox: { confirm: vi.fn() },
   ElMessage: { error: vi.fn(), success: vi.fn() },
 }))
+vi.mock('element-plus/es/components/message-box/index.mjs', () => ({
+  ElMessageBox: { confirm: vi.fn() },
+}))
+vi.mock('element-plus/es/components/message/index.mjs', () => ({
+  ElMessage: { error: vi.fn(), success: vi.fn() },
+}))
 
 import MobileProfile from '@/views/mobile/Profile.vue'
+import { ElMessageBox } from 'element-plus/es/components/message-box/index.mjs'
+import { updatePassword } from '@/api/auth'
 
 describe('MobileProfile permission visibility', () => {
   beforeEach(() => {
@@ -87,4 +98,70 @@ describe('MobileProfile permission visibility', () => {
       wrapper.unmount()
     },
   )
+
+  it('password dialog associates labels, traps keyboard focus, closes on Escape, and restores focus', async () => {
+    const wrapper = mount(MobileProfile, { attachTo: document.body })
+    await wrapper.find('.change-password-btn').trigger('click')
+    await flushPromises()
+
+    const dialog = wrapper.find('[role="dialog"][aria-modal="true"]')
+    expect(dialog.exists()).toBe(true)
+    for (const label of dialog.findAll('label[for]')) {
+      expect(dialog.find(`#${label.attributes('for')}`).exists()).toBe(true)
+    }
+
+    const input = dialog.find('#mobile-old-password').element as HTMLInputElement
+    const first = dialog.find('.dialog-close').element as HTMLButtonElement
+    const last = dialog.find('.btn-confirm').element as HTMLButtonElement
+    expect(document.activeElement).toBe(input)
+    first.focus()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true }))
+    expect(document.activeElement).toBe(last)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
+
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(wrapper.find('.change-password-btn').element)
+    wrapper.unmount()
+  })
+
+  it('退出移动端后带回移动端登录目标', async () => {
+    state.logout.mockResolvedValue(undefined)
+    vi.mocked(ElMessageBox.confirm).mockResolvedValue('confirm' as any)
+    const wrapper = mount(MobileProfile)
+
+    await wrapper.find('.logout-btn').trigger('click')
+    await flushPromises()
+
+    expect(state.logout).toHaveBeenCalledOnce()
+    expect(state.replace).toHaveBeenCalledWith({
+      path: '/login',
+      query: { redirect: '/mobile/profile' },
+    })
+    wrapper.unmount()
+  })
+
+  it('修改密码后同步当前移动端新令牌及过期时间', async () => {
+    vi.mocked(updatePassword).mockResolvedValue({
+      data: {
+        detail: '密码修改成功',
+        token: 'rotated-mobile-token',
+        expiresAt: '2027-01-02T00:00:00Z',
+        clientType: 'mobile',
+      },
+    } as any)
+    localStorage.setItem('rock_slab_token_expires_at', '2026-12-25T00:00:00Z')
+    const wrapper = mount(MobileProfile)
+    await wrapper.find('.change-password-btn').trigger('click')
+    await wrapper.find('#mobile-old-password').setValue('oldpassword123')
+    await wrapper.find('#mobile-new-password').setValue('newpassword123')
+    await wrapper.find('#mobile-confirm-password').setValue('newpassword123')
+    await wrapper.find('.btn-confirm').trigger('click')
+    await flushPromises()
+
+    expect(updatePassword).toHaveBeenCalledOnce()
+    expect(localStorage.getItem('test-token')).toBe('rotated-mobile-token')
+    expect(localStorage.getItem('rock_slab_token_expires_at')).toBe('2027-01-02T00:00:00Z')
+    wrapper.unmount()
+  })
 })

@@ -2,7 +2,7 @@
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { getAssetStocks } from '@/api/assets'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from 'element-plus/es/components/message/index.mjs'
 import type { AssetStock } from '@/types'
 
 const router = useRouter()
@@ -67,6 +67,8 @@ function formatTime(dateStr: string): string {
         <input
           v-model="searchQuery"
           type="search"
+          id="mobile-asset-search"
+          aria-label="搜索资产编号或名称"
           placeholder="输入资产编号或名称..."
           @keyup.enter="handleSearch"
         />
@@ -83,23 +85,26 @@ function formatTime(dateStr: string): string {
     <div v-if="!searchQuery && recentSearches.length" class="recent-section">
       <h3>最近搜索</h3>
       <div class="recent-tags">
-        <span
+        <button
           v-for="term in recentSearches"
           :key="term"
           class="recent-tag"
+          type="button"
           @click="searchQuery = term; handleSearch()"
         >
           {{ term }}
-        </span>
+        </button>
       </div>
     </div>
 
     <!-- 搜索结果 -->
     <div v-if="assets.length" class="result-list">
-      <div
+      <button
         v-for="asset in assets"
         :key="asset.id"
         class="asset-card"
+        type="button"
+        :aria-label="`查看资产 ${asset.资产编号 || asset.资产名称}`"
         @click="viewAsset(asset)"
       >
         <div class="asset-image">
@@ -122,7 +127,7 @@ function formatTime(dateStr: string): string {
         <svg class="arrow-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <polyline points="9 18 15 12 9 6"/>
         </svg>
-      </div>
+      </button>
     </div>
 
     <!-- 空状态 -->
@@ -217,6 +222,8 @@ function formatTime(dateStr: string): string {
 }
 
 .recent-tag {
+  border: 0;
+  font: inherit;
   padding: 6px 12px;
   background: var(--color-bg-elevated);
   border-radius: 16px;
@@ -226,6 +233,10 @@ function formatTime(dateStr: string): string {
 }
 
 .asset-card {
+  width: 100%;
+  box-sizing: border-box;
+  text-align: left;
+  font: inherit;
   display: flex;
   align-items: center;
   gap: var(--space-3);
@@ -275,6 +286,7 @@ function formatTime(dateStr: string): string {
   font-size: 11px;
   font-family: var(--font-mono);
   color: var(--color-text-tertiary);
+  overflow-wrap: anywhere;
 }
 
 .asset-name {
@@ -282,10 +294,12 @@ function formatTime(dateStr: string): string {
   font-weight: 500;
   color: var(--color-text-primary);
   margin-top: 2px;
+  overflow-wrap: anywhere;
 }
 
 .asset-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   margin-top: 4px;
@@ -294,6 +308,7 @@ function formatTime(dateStr: string): string {
 .asset-branch {
   font-size: 12px;
   color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
 }
 
 .asset-status {
@@ -301,6 +316,8 @@ function formatTime(dateStr: string): string {
   padding: 2px 6px;
   border-radius: 4px;
   color: white;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .arrow-icon {

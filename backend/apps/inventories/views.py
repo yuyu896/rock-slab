@@ -1,5 +1,5 @@
 from django.utils import timezone
-from django.db.models import Q
+from django.db.models import Case, Count, F, IntegerField, Q, When
 from django.db import transaction
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
@@ -23,6 +23,7 @@ from .serializers import (
     InventoryCheckSerializer,
     CheckItemSerializer,
     CheckInstanceSerializer,
+    AssigneeCorrectionSerializer,
     RejectSerializer,
     RecountSerializer,
 )
@@ -127,6 +128,7 @@ class InventoryTaskViewSet(DataScopeMixin, viewsets.ModelViewSet):
         'start': 'edit_inventory',
         'check': 'edit_inventory',
         'check_instance': 'edit_inventory',
+        'assignee_correction': ('edit_inventory', 'change_instance_assignee'),
         'submit': 'edit_inventory',
         'approve': 'review_inventory',
         'reject': 'review_inventory',
@@ -140,6 +142,33 @@ class InventoryTaskViewSet(DataScopeMixin, viewsets.ModelViewSet):
     def get_queryset(self):
         qs = super().get_queryset()
         qs = self.get_scoped_queryset(qs)
+        # 移动任务列表需要展示真实进度。把两种清单的计数一次性注入，
+        # 避免序列化每条任务时触发 N+1 查询。
+        qs = qs.annotate(
+            mobile_stock_total=Count('items', distinct=True),
+            mobile_stock_checked=Count(
+                'items',
+                filter=Q(items__result__in=['matched', 'surplus', 'missing']),
+                distinct=True,
+            ),
+            mobile_instance_total=Count('instance_items', distinct=True),
+            mobile_instance_checked=Count(
+                'instance_items',
+                filter=Q(instance_items__result__in=['matched', 'missing']),
+                distinct=True,
+            ),
+        ).annotate(
+            mobile_total_count=Case(
+                When(kind=InventoryTask.KIND_INSTANCE, then=F('mobile_instance_total')),
+                default=F('mobile_stock_total'),
+                output_field=IntegerField(),
+            ),
+            mobile_checked_count=Case(
+                When(kind=InventoryTask.KIND_INSTANCE, then=F('mobile_instance_checked')),
+                default=F('mobile_stock_checked'),
+                output_field=IntegerField(),
+            ),
+        )
         if self.request.query_params.get('branchId') and not self.request.user.can('view_organizations'):
             raise PermissionDenied('按分公司筛选盘点任务需要查看组织架构权限')
         return qs
@@ -369,7 +398,115 @@ class InventoryTaskViewSet(DataScopeMixin, viewsets.ModelViewSet):
             remarks = serializer.validated_data.get('remarks', '')
             if remarks:
                 entry.remarks = remarks
+            if not found and entry.proposed_assignee:
+                entry.correction_status = InventoryInstanceItem.CORRECTION_STATUS_NEEDS_REVIEW
+                entry.correction_confirmed_by = None
+                entry.correction_confirmed_by_name = ''
+                entry.correction_confirmed_at = None
             entry.save()
+        return Response(InventoryInstanceItemSerializer(entry).data)
+
+    @action(
+        detail=True,
+        methods=['post'],
+        url_path=r'instance-items/(?P<item_pk>[^/.]+)/assignee-correction',
+    )
+    def assignee_correction(self, request, pk=None, item_pk=None):
+        """Save, reconfirm, or clear an approval-pending instance correction."""
+        task = self.get_object()
+        if not task.is_instance_inventory:
+            return Response(
+                {'detail': '实例使用人更正仅适用于实例盘点任务'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        serializer = AssigneeCorrectionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        values = serializer.validated_data
+        from apps.assets.models import FixedAsset
+
+        with transaction.atomic():
+            locked_task = InventoryTask.objects.select_for_update().get(pk=task.pk)
+            if locked_task.status != 'in_progress':
+                raise ValidationError({'detail': '仅盘点中的任务可以记录或复核使用人更正'})
+
+            entry = (
+                InventoryInstanceItem.objects.select_for_update(of=('self',))
+                .select_related('instance__department', 'instance__branch', 'proposed_department')
+                .filter(pk=item_pk, task=locked_task)
+                .first()
+            )
+            if entry is None:
+                return Response({'detail': '实例不在本盘点任务清单内'}, status=status.HTTP_404_NOT_FOUND)
+            if entry.result != 'matched':
+                raise ValidationError({'detail': '请先将实例核对为已找到，再记录或复核使用人更正'})
+
+            instance = (
+                FixedAsset.objects.select_for_update(of=('self',))
+                .select_related('department', 'branch')
+                .get(pk=entry.instance_id)
+            )
+            action_name = values['action']
+            if action_name != 'clear':
+                if instance.当前状态 != FixedAsset.STATUS_IN_USE:
+                    raise ValidationError({'detail': '仅在用实例可以更正使用人'})
+                if locked_task.branch_id and instance.branch_id != locked_task.branch_id:
+                    raise ValidationError({'detail': '实例不属于本盘点任务分公司'})
+            if action_name == 'clear':
+                entry.proposed_assignee = ''
+                entry.proposed_department = None
+                entry.assignee_correction_reason = ''
+                entry.assignee_before_snapshot = ''
+                entry.department_before_snapshot = ''
+                entry.department_id_before_snapshot = ''
+                entry.correction_status = InventoryInstanceItem.CORRECTION_STATUS_NONE
+                entry.correction_submitted_by = None
+                entry.correction_submitted_by_name = ''
+                entry.correction_submitted_at = None
+                entry.correction_confirmed_by = None
+                entry.correction_confirmed_by_name = ''
+                entry.correction_confirmed_at = None
+            elif action_name == 'save':
+                target_department = values.get('department') or instance.department
+                if target_department is None:
+                    raise ValidationError({'department': ['请选择有效部门']})
+                target_assignee = values['assignee'].strip()
+                if target_assignee == (instance.使用人 or '').strip() and target_department.pk == instance.department_id:
+                    raise ValidationError({'detail': '拟使用人和部门与当前档案相同，无需提交更正'})
+                now = timezone.now()
+                entry.proposed_assignee = target_assignee
+                entry.proposed_department = target_department
+                entry.assignee_correction_reason = values.get('reason', '').strip()
+                entry.assignee_before_snapshot = instance.使用人 or ''
+                entry.department_before_snapshot = instance.department.name if instance.department_id else ''
+                entry.department_id_before_snapshot = str(instance.department_id or '')
+                entry.correction_status = InventoryInstanceItem.CORRECTION_STATUS_CONFIRMED
+                entry.correction_submitted_by = request.user
+                entry.correction_submitted_by_name = request.user.name or ''
+                entry.correction_submitted_at = now
+                entry.correction_confirmed_by = request.user
+                entry.correction_confirmed_by_name = request.user.name or ''
+                entry.correction_confirmed_at = now
+            else:
+                if entry.correction_status != InventoryInstanceItem.CORRECTION_STATUS_NEEDS_REVIEW:
+                    raise ValidationError({'detail': '当前实例没有等待复核的使用人更正'})
+                if not entry.proposed_assignee.strip() or entry.proposed_department_id is None:
+                    raise ValidationError({'detail': '拟使用人或部门已失效，请重新填写更正'})
+                if entry.proposed_assignee.strip() == (instance.使用人 or '').strip() and entry.proposed_department_id == instance.department_id:
+                    raise ValidationError({'detail': '当前档案已与拟更正内容一致，请清除该更正'})
+                entry.assignee_before_snapshot = instance.使用人 or ''
+                entry.department_before_snapshot = instance.department.name if instance.department_id else ''
+                entry.department_id_before_snapshot = str(instance.department_id or '')
+                entry.correction_status = InventoryInstanceItem.CORRECTION_STATUS_CONFIRMED
+                entry.correction_confirmed_by = request.user
+                entry.correction_confirmed_by_name = request.user.name or ''
+                entry.correction_confirmed_at = timezone.now()
+
+            entry.save()
+
+        entry = InventoryInstanceItem.objects.select_related(
+            'instance__item', 'instance__department', 'proposed_department',
+        ).get(pk=entry.pk)
         return Response(InventoryInstanceItemSerializer(entry).data)
 
     @action(detail=True, methods=['post'])
@@ -384,6 +521,10 @@ class InventoryTaskViewSet(DataScopeMixin, viewsets.ModelViewSet):
             )
 
         def _prep(t):
+            if t.is_instance_inventory and t.instance_items.filter(
+                proposed_assignee__gt='',
+            ).exclude(correction_status=InventoryInstanceItem.CORRECTION_STATUS_CONFIRMED).exists():
+                raise ValidationError({'detail': '存在待复核的使用人更正，请逐项确认或清除后再提交'})
             # Apply missed rule to unchecked items before submission
             self._apply_missed_rule(t)
             t.submitted_at = timezone.now()
@@ -409,6 +550,7 @@ class InventoryTaskViewSet(DataScopeMixin, viewsets.ModelViewSet):
 
         def _adjust(t):
             self._require_review_assignment(t)
+            self._apply_instance_assignee_corrections(t, request.user)
             # 差异自动生成调整单（P3，仅台账盘）：锁内事务逐差异项经唯一写入口修账，
             # 任一行致负数抛错整笔回滚（任务留 pending_review），差异不吞。
             # 实例盘不自动改账（盘亏报告待跟进，人工决定后续）
@@ -422,6 +564,70 @@ class InventoryTaskViewSet(DataScopeMixin, viewsets.ModelViewSet):
         if err:
             return err
         return Response(InventoryTaskSerializer(task).data)
+
+    @staticmethod
+    def _apply_instance_assignee_corrections(task, approver):
+        """Apply confirmed corrections inside the caller's inventory approval transaction."""
+        proposed = task.instance_items.filter(proposed_assignee__gt='')
+        if not proposed.exists():
+            return
+        if not approver.can('change_instance_assignee'):
+            raise PermissionDenied('审批包含实例使用人更正，需要实例使用人变更权限')
+        if proposed.exclude(
+            correction_status=InventoryInstanceItem.CORRECTION_STATUS_CONFIRMED,
+        ).exists():
+            raise ValidationError({'detail': '盘点任务包含尚未复核的实例使用人更正，不能审批通过'})
+
+        entries = list(
+            task.instance_items.select_for_update(of=('self',))
+            .select_related('proposed_department')
+            .filter(correction_status=InventoryInstanceItem.CORRECTION_STATUS_CONFIRMED)
+            .order_by('instance_id')
+        )
+        if not entries:
+            return
+
+        from apps.assets.models import FixedAsset
+        from apps.assets.services.instances import change_assignee
+
+        instances = list(
+            FixedAsset.objects.select_for_update(of=('self',))
+            .select_related('department', 'branch')
+            .filter(pk__in=[entry.instance_id for entry in entries])
+            .order_by('pk')
+        )
+        instances_by_id = {instance.pk: instance for instance in instances}
+        if len(instances_by_id) != len(entries):
+            raise ValidationError({'detail': '部分待更正实例已不存在，请核实盘点清单后重试'})
+
+        for entry in entries:
+            instance = instances_by_id[entry.instance_id]
+            label = instance.内部编号
+            if entry.result != 'matched':
+                raise ValidationError({'detail': f'{label}: 需先复核为已找到才能应用使用人更正'})
+            if instance.当前状态 != FixedAsset.STATUS_IN_USE:
+                raise ValidationError({'detail': f'{label}: 当前状态已变化，仅在用实例可更正使用人'})
+            if task.branch_id is None or instance.branch_id != task.branch_id:
+                raise ValidationError({'detail': f'{label}: 实例已不属于本盘点任务分公司'})
+            if (
+                (instance.使用人 or '') != entry.assignee_before_snapshot
+                or str(instance.department_id or '') != entry.department_id_before_snapshot
+            ):
+                raise ValidationError({'detail': f'{label}: 使用人或部门已变化，请驳回并重新核实'})
+            if entry.proposed_department_id is None:
+                raise ValidationError({'detail': f'{label}: 拟更正部门已删除，请驳回后重新选择部门'})
+
+        for entry in entries:
+            instance = instances_by_id[entry.instance_id]
+            change_assignee(
+                instance_id=instance.pk,
+                assignee=entry.proposed_assignee,
+                department=entry.proposed_department,
+                operator=approver,
+                reason=entry.assignee_correction_reason,
+            )
+            entry.correction_status = InventoryInstanceItem.CORRECTION_STATUS_APPLIED
+            entry.save(update_fields=['correction_status', 'updated_at'])
 
     @action(detail=True, methods=['post'], permission_classes=[IsAuthenticated, OperationPermission])
     @audit_log(action='reject', resource_type='InventoryTask', description_template='驳回盘点任务')
@@ -480,6 +686,15 @@ class InventoryTaskViewSet(DataScopeMixin, viewsets.ModelViewSet):
                 from rest_framework.exceptions import ValidationError
                 raise ValidationError({'detail': '开始失败：加锁后盘点范围内无可盘对象'})
             if t.is_instance_inventory:
+                t.instance_items.filter(
+                    proposed_assignee__gt='',
+                    correction_status=InventoryInstanceItem.CORRECTION_STATUS_CONFIRMED,
+                ).update(
+                    correction_status=InventoryInstanceItem.CORRECTION_STATUS_NEEDS_REVIEW,
+                    correction_confirmed_by=None,
+                    correction_confirmed_by_name='',
+                    correction_confirmed_at=None,
+                )
                 qs = t.instance_items.all() if reset_scope == 'all' else (
                     t.instance_items.filter(result__in=['missing', 'unchecked'])
                 )
@@ -589,6 +804,23 @@ class InventoryTaskViewSet(DataScopeMixin, viewsets.ModelViewSet):
         items = task.instance_items.select_related(
             'instance__item', 'instance__department', 'checked_by',
         ).all()
+        # Mobile scanners only need the first visible batch or one exact
+        # candidate. Keep the no-parameter response for legacy deep links,
+        # while allowing current clients to avoid downloading the whole
+        # checklist.
+        code = request.query_params.get('code') or request.query_params.get('keyword')
+        if code:
+            items = items.filter(
+                Q(**{'instance__内部编号': code})
+                | Q(**{'instance__序列号': code})
+            )
+        # Preserve the legacy array response for old deep links. New mobile
+        # callers can opt into bounded loading with page/pageSize.
+        if request.query_params.get('page') or request.query_params.get('pageSize'):
+            paginator = StandardPagination()
+            page = paginator.paginate_queryset(items, request)
+            serializer = InventoryInstanceItemSerializer(page, many=True)
+            return paginator.get_paginated_response(serializer.data)
         return Response(InventoryInstanceItemSerializer(items, many=True).data)
 
     @action(detail=True, methods=['get'])

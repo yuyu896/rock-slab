@@ -28,7 +28,18 @@ const missingInstances = computed(() =>
 const missingInStock = computed(() =>
   isInstance.value ? (reportData.value?.items ?? []).filter(
     (i: any) => i.result === 'missing' && i.instanceStatus !== '在用') : [])
+const assigneeCorrections = computed(() =>
+  isInstance.value ? (reportData.value?.items ?? []).filter(
+    (item: any) => item.correctionStatus && item.correctionStatus !== 'none') : [])
 const currentTaskId = ref('')
+
+function correctionStatusLabel(status: string) {
+  return ({
+    needs_review: '待复核',
+    confirmed: '待审批',
+    applied: '已生效',
+  } as Record<string, string>)[status] || status || '—'
+}
 
 async function open(taskId: string) {
   currentTaskId.value = taskId
@@ -147,7 +158,8 @@ defineExpose({ open })
                   <th>资产名称</th>
                   <th>状态</th>
                   <th>序列号</th>
-                  <th>使用人</th>
+                  <th>当前使用人 / 部门</th>
+                  <th>使用人更正</th>
                   <th>结果</th>
                 </tr>
               </thead>
@@ -157,13 +169,28 @@ defineExpose({ open })
                   <td>{{ item.assetName ?? '-' }}</td>
                   <td>{{ item.instanceStatus ?? '-' }}</td>
                   <td>{{ item.serialNumber || '（待补录）' }}</td>
-                  <td>{{ item.holder || '-' }}</td>
+                  <td>{{ item.holder || '-' }}<span v-if="item.department"> / {{ item.department }}</span></td>
+                  <td>
+                    <div v-if="item.correctionStatus && item.correctionStatus !== 'none'" class="correction-detail">
+                      <span class="correction-status">{{ correctionStatusLabel(item.correctionStatus) }}</span>
+                      <div>变更前：{{ item.assigneeBeforeSnapshot || '—' }}<span v-if="item.departmentBeforeSnapshot"> / {{ item.departmentBeforeSnapshot }}</span></div>
+                      <div>拟变更：{{ item.proposedAssignee || '—' }}<span v-if="item.proposedDepartmentName"> / {{ item.proposedDepartmentName }}</span></div>
+                      <div v-if="item.assigneeCorrectionReason">原因：{{ item.assigneeCorrectionReason }}</div>
+                      <div v-if="item.correctionSubmittedByName">提出人：{{ item.correctionSubmittedByName }}</div>
+                    </div>
+                    <span v-else>—</span>
+                  </td>
                   <td :style="{ color: item.result === 'missing' ? 'var(--color-danger)' : '' }">
                     {{ item.result === 'missing' ? `${INSTANCE_RESULT_MAP[item.result]}（待跟进）` : INSTANCE_RESULT_MAP[item.result] ?? item.result }}
                   </td>
                 </tr>
               </tbody>
             </table>
+          </div>
+          <div v-if="assigneeCorrections.length" class="adjustment-summary">
+            使用人更正 <strong>{{ assigneeCorrections.filter((item: any) => item.correctionStatus === 'applied').length }}</strong> 项已生效，
+            <strong>{{ assigneeCorrections.filter((item: any) => item.correctionStatus !== 'applied').length }}</strong> 项待处理。
+            更正不计入盘盈盘亏。
           </div>
           <div v-else-if="!isInstance && reportData.items?.length" class="report-table-wrapper">
             <table class="report-table">
@@ -232,6 +259,8 @@ defineExpose({ open })
 .report-table th, .report-table td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--color-border); font-size: 14px; }
 .report-table th { position: sticky; top: 0; z-index: 1; font-weight: 600; color: var(--color-text-secondary); background: var(--color-bg-table-header); }
 .missing-row { background: var(--color-danger-50, rgba(220, 38, 38, 0.05)); }
+.correction-detail { min-width: 180px; color: var(--color-text-secondary); line-height: 1.5; white-space: normal; }
+.correction-status { display: inline-block; margin-bottom: 3px; color: var(--color-primary-600); font-weight: 600; }
 .report-empty { text-align: center; padding: 40px; color: var(--color-text-secondary); }
 .btn-secondary { padding: 8px 20px; border-radius: 8px; border: 1px solid var(--color-border); background: var(--color-bg-elevated); cursor: pointer; font-size: 14px; }
 .btn-primary { padding: 8px 20px; border-radius: 8px; border: none; background: var(--color-primary-500); color: #fff; cursor: pointer; font-size: 14px; }

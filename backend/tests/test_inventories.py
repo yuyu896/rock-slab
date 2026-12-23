@@ -541,6 +541,44 @@ class TestProgressAndReport:
         )
         assert resp.status_code == status.HTTP_200_OK
 
+    def test_mobile_contract_exposes_progress_and_bounded_scan_items(
+        self, authenticated_client, branch, category, admin_user,
+    ):
+        from apps.assets.models import FixedAsset
+        from apps.inventories.models import InventoryInstanceItem, InventoryTask
+
+        task = InventoryTask.objects.create(
+            name='移动契约实例盘', branch=branch,
+            kind=InventoryTask.KIND_INSTANCE, status='in_progress',
+            created_by=admin_user,
+        )
+        first = FixedAsset.objects.create(item=category, branch=branch, 内部编号='MOBILE-1')
+        second = FixedAsset.objects.create(item=category, branch=branch, 内部编号='MOBILE-2')
+        InventoryInstanceItem.objects.create(task=task, instance=first, result='matched')
+        InventoryInstanceItem.objects.create(task=task, instance=second, result='unchecked')
+
+        listing = authenticated_client.get(INVENTORY_LIST_URL)
+        assert listing.status_code == status.HTTP_200_OK
+        row = next(item for item in listing.data['results'] if item['id'] == str(task.id))
+        assert row['branch_name'] == branch.name
+        assert row['total_count'] == 2
+        assert row['checked_count'] == 1
+
+        page = authenticated_client.get(
+            _task_action_url('scan-items', task.id),
+            {'page': 1, 'pageSize': 1}, format='json',
+        )
+        assert page.status_code == status.HTTP_200_OK
+        assert len(page.data['results']) == 1
+        assert page.data['next']
+
+        exact = authenticated_client.get(
+            _task_action_url('scan-items', task.id),
+            {'code': 'MOBILE-2', 'page': 1, 'pageSize': 20}, format='json',
+        )
+        assert exact.status_code == status.HTTP_200_OK
+        assert [item['instance_code'] for item in exact.data['results']] == ['MOBILE-2']
+
 
 @pytest.mark.django_db
 class TestChecksDisplayFields:

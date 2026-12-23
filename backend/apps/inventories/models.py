@@ -178,6 +178,16 @@ class InventoryInstanceItem(UUIDModel, TimestampedModel):
         ('missing', '未找到'),
         ('unchecked', '未核对'),
     ]
+    CORRECTION_STATUS_NONE = 'none'
+    CORRECTION_STATUS_NEEDS_REVIEW = 'needs_review'
+    CORRECTION_STATUS_CONFIRMED = 'confirmed'
+    CORRECTION_STATUS_APPLIED = 'applied'
+    CORRECTION_STATUS_CHOICES = [
+        (CORRECTION_STATUS_NONE, '无更正'),
+        (CORRECTION_STATUS_NEEDS_REVIEW, '待复核'),
+        (CORRECTION_STATUS_CONFIRMED, '已确认'),
+        (CORRECTION_STATUS_APPLIED, '已生效'),
+    ]
 
     task = models.ForeignKey(
         InventoryTask, on_delete=models.CASCADE,
@@ -200,6 +210,34 @@ class InventoryInstanceItem(UUIDModel, TimestampedModel):
     checked_by_name = models.CharField('核对人姓名快照', max_length=100, blank=True, default='')
     checked_at = models.DateTimeField('核对时间', null=True, blank=True)
     remarks = models.TextField('备注', blank=True, default='')
+    proposed_assignee = models.CharField('拟使用人', max_length=100, blank=True, default='')
+    proposed_department = models.ForeignKey(
+        'organizations.Department', on_delete=models.SET_NULL,
+        null=True, blank=True, related_name='inventory_assignee_corrections',
+        verbose_name='拟使用部门',
+    )
+    assignee_correction_reason = models.TextField('使用人更正原因', blank=True, default='')
+    assignee_before_snapshot = models.CharField('更正前使用人快照', max_length=100, blank=True, default='')
+    department_before_snapshot = models.CharField('更正前部门快照', max_length=100, blank=True, default='')
+    department_id_before_snapshot = models.CharField('更正前部门 ID 快照', max_length=36, blank=True, default='')
+    correction_status = models.CharField(
+        '使用人更正状态', max_length=20,
+        choices=CORRECTION_STATUS_CHOICES, default=CORRECTION_STATUS_NONE,
+    )
+    correction_submitted_by = models.ForeignKey(
+        'users.User', on_delete=models.SET_NULL,
+        null=True, blank=True, related_name='submitted_inventory_assignee_corrections',
+        verbose_name='更正提交人',
+    )
+    correction_submitted_by_name = models.CharField('更正提交人姓名快照', max_length=100, blank=True, default='')
+    correction_submitted_at = models.DateTimeField('更正提交时间', null=True, blank=True)
+    correction_confirmed_by = models.ForeignKey(
+        'users.User', on_delete=models.SET_NULL,
+        null=True, blank=True, related_name='confirmed_inventory_assignee_corrections',
+        verbose_name='更正确认人',
+    )
+    correction_confirmed_by_name = models.CharField('更正确认人姓名快照', max_length=100, blank=True, default='')
+    correction_confirmed_at = models.DateTimeField('更正确认时间', null=True, blank=True)
 
     class Meta:
         db_table = 'inventories_instance_item'

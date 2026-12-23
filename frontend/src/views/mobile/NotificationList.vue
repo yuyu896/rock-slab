@@ -5,7 +5,7 @@ import { useUserStore } from '@/store/user'
 import { useNotificationStore } from '@/store/notification'
 import { getApprovalCCs, markCCRead } from '@/api/notifications'
 import type { ApprovalCC, Notification } from '@/api/notifications'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from 'element-plus/es/components/message/index.mjs'
 
 const router = useRouter()
 const userStore = useUserStore()
@@ -232,13 +232,13 @@ onMounted(() => {
   <div class="notification-page">
     <!-- 头部 -->
     <div class="page-header">
-      <button class="back-btn" @click="goBack">
+      <button class="back-btn" type="button" aria-label="返回上一页" @click="goBack">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <polyline points="15 18 9 12 15 6"/>
         </svg>
       </button>
       <h1>{{ canViewNotifications ? '通知中心' : '审批报告' }}</h1>
-      <button v-if="activeView === 'notifications' && canViewNotifications" class="mark-all-btn" @click="handleMarkAllRead">全部已读</button>
+      <button v-if="activeView === 'notifications' && canViewNotifications" type="button" class="mark-all-btn" @click="handleMarkAllRead">全部已读</button>
     </div>
 
     <div v-if="canViewNotifications && canViewApprovalReports" class="view-tabs" role="tablist" aria-label="消息类型">
@@ -394,7 +394,7 @@ onMounted(() => {
 
 .view-tabs button {
   min-width: 0;
-  height: 38px;
+  min-height: 44px;
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -410,8 +410,8 @@ onMounted(() => {
 }
 
 .back-btn {
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -428,6 +428,7 @@ onMounted(() => {
 }
 
 .mark-all-btn {
+  min-height: 44px;
   font-size: 13px;
   color: var(--color-primary-500);
   background: none;
@@ -445,6 +446,7 @@ onMounted(() => {
 }
 
 .filter-btn {
+  min-height: 44px;
   padding: var(--space-2) var(--space-4);
   border: 1px solid var(--color-border);
   border-radius: 20px;
@@ -662,6 +664,7 @@ onMounted(() => {
 }
 
 .read-btn {
+  min-height: 44px;
   font-size: 11px;
   padding: 4px 8px;
   border: 1px solid var(--color-border);
@@ -691,6 +694,7 @@ onMounted(() => {
 }
 
 .load-more-btn {
+  min-height: 44px;
   padding: var(--space-2) var(--space-6);
   border: 1px solid var(--color-border);
   border-radius: 20px;

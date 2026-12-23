@@ -50,9 +50,15 @@ class TestAccountLifecycleSecurity:
 
     def test_disable_user_revokes_token(self, admin_user, staff_user):
         """停用账号（status=inactive）后旧 token 立即失效。"""
-        from apps.authentication.models import ExpiringToken
+        from apps.authentication.models import ClientSessionToken
         client_staff = _client_for(staff_user)  # 触发 token 创建
         assert client_staff.get('/api/auth/profile/').status_code == 200
+        mobile_token = ClientSessionToken.objects.create(
+            user=staff_user, client_type=ClientSessionToken.CLIENT_MOBILE,
+        )
+        client_mobile = _client_for(staff_user)
+        client_mobile.credentials(HTTP_AUTHORIZATION=f'Token {mobile_token.key}')
+        assert client_mobile.get('/api/auth/profile/').status_code == 200
 
         client_admin = _client_for(admin_user)
         resp = client_admin.patch(f'/api/users/{staff_user.id}', {
@@ -61,9 +67,10 @@ class TestAccountLifecycleSecurity:
         assert resp.status_code == 200
 
         # 存量 token 已删除
-        assert not ExpiringToken.objects.filter(user=staff_user).exists()
+        assert not ClientSessionToken.objects.filter(user=staff_user).exists()
         # 旧 token 调用 → 401
         assert client_staff.get('/api/auth/profile/').status_code == 401
+        assert client_mobile.get('/api/auth/profile/').status_code == 401
 
 
 @pytest.mark.django_db
