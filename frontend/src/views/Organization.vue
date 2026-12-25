@@ -133,7 +133,8 @@ function isResponsibilityMismatch(error: unknown) {
   const data = (error as { response?: { data?: unknown } })?.response?.data
   if (!data || typeof data !== 'object') return false
   const messages = (data as { successors?: unknown }).successors
-  return Array.isArray(messages) && messages.some(message =>
+  const values = Array.isArray(messages) ? messages : [messages]
+  return values.some(message =>
     typeof message === 'string' && message.includes('每个组织节点指定新负责人'),
   )
 }
