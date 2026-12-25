@@ -278,7 +278,7 @@ class UserViewSet(viewsets.ModelViewSet):
         responsibilities = self._deletion_responsibilities(target)
         self._validate_responsibility_scope(request.user, responsibilities)
         legacy_drafts = self._legacy_draft_candidates(target)
-        return Response({
+        response = Response({
             'user': {'id': str(target.pk), 'name': target.name},
             'legacy_draft_candidates': [
                 {
@@ -306,6 +306,10 @@ class UserViewSet(viewsets.ModelViewSet):
                 for row in responsibilities
             ],
         })
+        # The responsibility set is checked again under a row lock during DELETE.
+        # Never let a browser reuse an older preview after an organization change.
+        response['Cache-Control'] = 'no-store'
+        return response
 
     @staticmethod
     def _legacy_draft_candidates(target, *, lock=False):

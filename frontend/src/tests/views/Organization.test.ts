@@ -255,6 +255,44 @@ describe('employee and organization view prerequisites', () => {
     wrapper.unmount()
   })
 
+  it('refreshes the responsibility preview once after a stale-node validation error', async () => {
+    permissions.codes = ['view_users', 'edit_users']
+    api.getUsers.mockResolvedValue({ data: [{
+      id: 'user-1', name: '待删除员工', phone: '13800000000', role: 'manager',
+      status: 'active', branch: 'branch-1', branchName: 'Branch',
+    }] })
+    const preview = {
+      user: { id: 'user-1', name: '待删除员工' },
+      responsibilities: [{
+        key: 'branch:branch-1', node_type: 'branch', type: '分公司负责人', id: 'branch-1', name: 'Branch', role: 'manager',
+        candidates: [{ id: 'successor-1', name: '接任员工' }],
+      }],
+      legacy_draft_candidates: [],
+    }
+    api.getUserDeletePreview.mockResolvedValueOnce({ data: preview }).mockResolvedValueOnce({ data: preview })
+    api.deleteUser
+      .mockRejectedValueOnce({ response: { data: { successors: ['请为该员工负责的每个组织节点指定新负责人'] } } })
+      .mockResolvedValueOnce({ status: 204 })
+
+    const wrapper = mount(Organization)
+    await flushPromises()
+    await wrapper.find('.employee-table .row-btn.danger').trigger('click')
+    await flushPromises()
+    await wrapper.find('.employee-delete-modal select').setValue('successor-1')
+    await wrapper.find('.employee-delete-modal .modal-footer .action-btn.danger').trigger('click')
+    await flushPromises()
+
+    expect(api.getUserDeletePreview).toHaveBeenCalledTimes(2)
+    expect(api.deleteUser).toHaveBeenNthCalledWith(1, 'user-1', [{
+      node_type: 'branch', node_id: 'branch-1', user_id: 'successor-1',
+    }], [], [])
+    expect(api.deleteUser).toHaveBeenNthCalledWith(2, 'user-1', [{
+      node_type: 'branch', node_id: 'branch-1', user_id: 'successor-1',
+    }], [], [])
+    expect(wrapper.find('.employee-delete-modal').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('requires review of legacy drafts and sends only selected drafts for deletion', async () => {
     permissions.codes = ['view_users', 'edit_users']
     api.getUsers.mockResolvedValue({ data: [{

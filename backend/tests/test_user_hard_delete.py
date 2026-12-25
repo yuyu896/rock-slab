@@ -77,6 +77,7 @@ def test_delete_user_requires_successor_for_each_responsible_node(admin_user, br
 
     preview = client.get(f'/api/users/{target.pk}/delete-preview')
     assert preview.status_code == status.HTTP_200_OK
+    assert preview.headers['Cache-Control'] == 'no-store'
     assert preview.data['responsibilities'][0]['key'] == f'branch:{branch.pk}'
     assert preview.data['responsibilities'][0]['candidates'] == [
         {'id': str(successor.pk), 'name': successor.name},

@@ -112,6 +112,32 @@ const deletingEmployee = ref<{
 } | null>(null)
 const deletingEmployeeSaving = ref(false)
 
+function createDeleteReviewState(
+  id: string,
+  name: string,
+  responsibilities: UserDeleteResponsibility[],
+  legacyDrafts: UserLegacyDraftCandidate[],
+) {
+  return {
+    id,
+    name,
+    responsibilities,
+    successors: {} as Record<string, string>,
+    legacyDrafts,
+    deleteLegacyDrafts: Object.fromEntries(legacyDrafts.map(row => [row.id, false])) as Record<string, boolean>,
+    legacyDraftsReviewed: false,
+  }
+}
+
+function isResponsibilityMismatch(error: unknown) {
+  const data = (error as { response?: { data?: unknown } })?.response?.data
+  if (!data || typeof data !== 'object') return false
+  const messages = (data as { successors?: unknown }).successors
+  return Array.isArray(messages) && messages.some(message =>
+    typeof message === 'string' && message.includes('每个组织节点指定新负责人'),
+  )
+}
+
 // 存量退役岗位（supervisor/staff）：编辑时下拉需能显示当前值，追加禁用选项
 const retiredRoleLabel = computed(() => {
   const r: string | undefined = editingEmployee.value?.role
@@ -306,15 +332,7 @@ async function beginDeleteEmployee(user: User) {
     const { data } = await getUserDeletePreview(user.id)
     const legacyDrafts = data.legacy_draft_candidates || []
     if (data.responsibilities.length || legacyDrafts.length) {
-      deletingEmployee.value = {
-        id: user.id,
-        name: user.name,
-        responsibilities: data.responsibilities,
-        successors: {},
-        legacyDrafts,
-        deleteLegacyDrafts: Object.fromEntries(legacyDrafts.map(row => [row.id, false])),
-        legacyDraftsReviewed: false,
-      }
+      deletingEmployee.value = createDeleteReviewState(user.id, user.name, data.responsibilities, legacyDrafts)
       return
     }
     await ElMessageBox.confirm(
@@ -338,13 +356,45 @@ async function confirmDeleteEmployee() {
   if (state.legacyDrafts.length && !state.legacyDraftsReviewed) return
   deletingEmployeeSaving.value = true
   try {
-    await deleteUser(state.id, state.responsibilities.map(row => ({
+    const successors = state.responsibilities.map(row => ({
       node_type: row.node_type,
       node_id: row.id,
       user_id: state.successors[row.key],
-    })), state.legacyDrafts.map(row => row.id), state.legacyDrafts
+    }))
+    const reviewedLegacyDraftIds = state.legacyDrafts.map(row => row.id)
+    const legacyDraftIds = state.legacyDrafts
       .filter(row => state.deleteLegacyDrafts[row.id])
-      .map(row => row.id))
+      .map(row => row.id)
+    try {
+      await deleteUser(state.id, successors, reviewedLegacyDraftIds, legacyDraftIds)
+    } catch (error) {
+      if (!isResponsibilityMismatch(error)) throw error
+
+      // The organization tree may have changed after the preview was loaded.
+      // Refresh once and retry only when the previously selected successor is
+      // still valid for every current responsibility and no legacy review set
+      // has changed underneath the user.
+      const { data } = await getUserDeletePreview(state.id)
+      const freshLegacyDrafts = data.legacy_draft_candidates || []
+      const freshSuccessors = data.responsibilities.map(row => {
+        const selected = state.successors[row.key]
+        return {
+          node_type: row.node_type,
+          node_id: row.id,
+          user_id: selected && row.candidates.some(candidate => candidate.id === selected) ? selected : '',
+        }
+      })
+      const canRetry = freshLegacyDrafts.length === state.legacyDrafts.length &&
+        freshLegacyDrafts.every(row => state.legacyDrafts.some(previous => previous.id === row.id)) &&
+        freshSuccessors.length === data.responsibilities.length &&
+        freshSuccessors.every(row => !!row.user_id)
+      if (!canRetry) {
+        deletingEmployee.value = createDeleteReviewState(state.id, state.name, data.responsibilities, freshLegacyDrafts)
+        ElMessage.warning('组织负责人信息已更新，请重新选择接任人后再试')
+        return
+      }
+      await deleteUser(state.id, freshSuccessors, reviewedLegacyDraftIds, legacyDraftIds)
+    }
     deletingEmployee.value = null
     ElMessage.success('员工账号已删除')
     await loadAll()
