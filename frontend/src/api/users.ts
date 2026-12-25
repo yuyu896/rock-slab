@@ -48,7 +48,44 @@ export interface UserLegacyDraftCandidate {
 }
 
 export function getUserDeletePreview(id: string) {
-  return request.get<UserDeletePreview>(`/api/users/${id}/delete-preview`)
+  return request.get<UserDeletePreview>(`/api/users/${id}/delete-preview`).then((response) => {
+    // The API uses CamelCaseJSONRenderer globally. Keep this legacy response
+    // shape normalized because the delete flow and its request contract use
+    // the explicit snake_case names below.
+    const raw = response.data as UserDeletePreview & {
+      legacyDraftCandidates?: Array<Partial<UserLegacyDraftCandidate> & {
+        documentNumber?: string
+        actionType?: string
+        creatorSnapshot?: string
+      }>
+      responsibilities?: Array<UserDeleteResponsibility & { nodeType?: UserDeleteResponsibility['node_type'] }>
+    }
+    const legacyRows = (raw.legacy_draft_candidates || raw.legacyDraftCandidates || []) as Array<Partial<UserLegacyDraftCandidate> & {
+      documentNumber?: string
+      actionType?: string
+      creatorSnapshot?: string
+    }>
+    const responsibilityRows = (raw.responsibilities || []) as Array<UserDeleteResponsibility & {
+      nodeType?: UserDeleteResponsibility['node_type']
+    }>
+    return {
+      ...response,
+      data: {
+        ...raw,
+        legacy_draft_candidates: legacyRows.map<UserLegacyDraftCandidate>((row) => ({
+          id: row.id || '',
+          document_number: row.document_number || row.documentNumber || '',
+          action_type: row.action_type || row.actionType || '',
+          creator_snapshot: row.creator_snapshot || row.creatorSnapshot || '',
+          date: row.date ?? null,
+        })),
+        responsibilities: responsibilityRows.map((row) => ({
+          ...row,
+          node_type: row.node_type || row.nodeType,
+        })),
+      },
+    }
+  })
 }
 
 export interface UserSuccessorAssignment {
